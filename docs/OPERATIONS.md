@@ -8,7 +8,10 @@ Contents:
 - [Deploy the server](#deploy-the-server)
 - [Add a machine](#add-a-machine)
 - [Hermes](#hermes)
+- [Pi](#pi)
+- [WSL](#wsl)
 - [In a Claude Code session](#in-a-claude-code-session)
+- [Agent tools](#agent-tools)
 - [The record](#the-record)
 - [Ports](#ports)
 - [Settings](#settings)
@@ -17,7 +20,7 @@ Contents:
 - [Back up and restore](#back-up-and-restore)
 - [Upgrade](#upgrade)
 - [Codex hook trust](#codex-hook-trust)
-- [Off the LAN](#off-the-lan)
+- [Off the LAN](#off-the-lan), and [From a phone](#from-a-phone)
 - [Check a machine](#check-a-machine)
 - [Troubleshooting](#troubleshooting)
 - [Uninstall](#uninstall)
@@ -29,6 +32,8 @@ Contents:
 | The server machine (always on) | The server: one Node 24 process, SQLite, the dashboard on port 7487 | A user service: systemd `--user` with linger |
 | Every machine with Claude Code | The plugin `sitrep-reporter`, inside each Claude Code session (state, asks, answers); and Claude Code's own telemetry, which carries the sessions' usage | Claude Code, from this repository's plugin marketplace; the telemetry, from the settings the install writes |
 | Every machine with Codex | The Codex plugin `sitrep-codex` (hooks that write a local spool) and the `codex-reporter` process (reads the spool, the session files and the Codex daemon; sends the reports) | Codex, from this repository's plugin marketplace; a user service |
+| Every machine with OpenCode | The `opencode-reporter` process: finds OpenCode's background service (never starts it), follows its events, sends the reports and passes on answers to its permissions and questions | A user service |
+| Every machine with Pi | The Pi extension `pi-reporter`, inside each `pi` process: reports its session and never answers ([Pi](#pi)) | Pi, from one file the install puts in Pi's extensions folder |
 
 Reporters push to one URL, so moving the server is a change of URL in each reporter. While the server cannot be
 reached, a reporter keeps each session's latest state, up to 500 events and up to 500 of the record's rows (the oldest
@@ -37,25 +42,31 @@ session's usage during the gap: Claude Code's telemetry keeps no batch it failed
 
 ## Deploy the server
 
-1. **Node 24.** If the machine has an older Node, install Node 24 for your user, for example with nvm (`nvm install 24`).
-2. **A built clone.**
+1. **git and Node 24.** If the machine has an older Node, install Node 24 for your user, for example with nvm
+   (`nvm install 24`). The line below checks both and says what to install when one is missing; it never installs Node.
+2. **The clone, its build and the service,** in one line:
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/IluvatarLabs/sitrep/main/scripts/get.sh | sh -s -- --server --bind 0.0.0.0
+   ```
+
+   It clones SITREP to `~/sitrep` (a clone already there is updated, fast-forward only; a folder there that is not a
+   SITREP clone stops it), runs `npm ci && npm run build`, prints the installer's dry run, and asks `Apply this plan?
+   [y/N]`. Only `y` applies it. With no terminal to ask on, it applies nothing and prints the command to run in the
+   clone. If git refuses to update the clone (local changes, or a clone that has diverged from `main`), it prints
+   git's message and changes nothing else. The line installs the latest `main`; `--version vX.Y.Z` installs that
+   release's tag instead. What it runs, if you would rather run it yourself:
 
    ```sh
    git clone https://github.com/IluvatarLabs/sitrep ~/sitrep && cd ~/sitrep
-   npm ci
-   npm run build
-   ```
-
-3. **Install the service.** Look at the dry run, then apply it:
-
-   ```sh
-   npx tsx scripts/install.ts --server --bind 0.0.0.0
+   npm ci && npm run build
+   npx tsx scripts/install.ts --server --bind 0.0.0.0            # dry run: prints every file and command
    npx tsx scripts/install.ts --server --bind 0.0.0.0 --apply
    ```
 
-   It writes `~/.sitrep/server.env` (mode 0600) from `scripts/server.env.example` with a new admin secret
-   and the database path, writes `~/.config/systemd/user/sitrep.service`, and enables and starts it. The unit
-   runs `node --env-file=~/.sitrep/server.env server/dist/index.js` with the Node that ran the install.
+3. **What the install does.** It writes `~/.sitrep/server.env` (mode 0600) from `scripts/server.env.example` with a new
+   admin secret and the database path, writes `~/.config/systemd/user/sitrep.service`, and enables and starts it. The
+   unit runs `node --env-file=~/.sitrep/server.env server/dist/index.js` with the Node that ran the install.
 4. **Linger.** Without it the user service stops when you log out and starts only when you log in:
 
    ```sh
@@ -81,30 +92,53 @@ On macOS, the same install writes `~/Library/LaunchAgents/dev.sitrep.server.plis
 ## Add a machine
 
 In the dashboard, Machines → Add a machine (or "+" beside Machines in the sidebar) gives the steps for the OS (macOS,
-Linux) and harnesses (Claude Code, Codex) you pick, each with Copy. They are the clone; the install, with `--url` set
-to the address you opened the dashboard at, `--token-stdin` and `--apply` (paste the admin secret, then Ctrl-D); the
-Codex hooks, which the install trusts; on Linux with Codex, linger; and, for Claude Code sessions already open,
-quitting each and resuming it (`claude --resume`) so it sends its usage. "Waiting for the first report…" turns into
-"✓ <name> reported" when the new machine reports.
+Linux) and harnesses (Claude Code, Codex, OpenCode, Pi) you pick, each with Copy:
 
-Every machine that runs sessions needs a clone of this repository with `npm ci` run in it. The Claude Code plugin runs
-from the clone. For Codex, also build the reporter (`npm run build -w codex-reporter`; it needs Node 22.15 or later).
-Then:
+1. One line, with the harnesses you picked and `--url` set to the address you opened the dashboard at:
+
+   ```sh
+   curl -fsSL http://192.0.2.10:7487/get.sh | sh -s -- --claude --codex --opencode --pi --url http://192.0.2.10:7487
+   ```
+
+   It fetches the script from the server itself and runs as in [Deploy](#deploy-the-server): git and Node 22.15 or
+   later checked, `~/sitrep` cloned (or updated) and built, then the installer's plan and `y`. Before the plan it asks
+   for the admin secret, not shown as you type; Enter keeps the one already on the machine. The secret reaches the
+   installer on its standard input, never on a command line.
+2. Then, each where it applies: the Codex hooks, which the install trusts; on Linux with Codex or OpenCode, linger
+   (`loginctl enable-linger $USER`), so their services keep running after you log out; for Claude Code sessions
+   already open, quitting each and resuming it (`claude --resume`) so it sends its usage; for Pi sessions already open,
+   `/reload` in each; and with Codex, its [agent tools](#agent-tools).
+
+"Waiting for the first report…" turns into "✓ <name> reported" when the new machine reports.
+
+The script is the same file as `https://raw.githubusercontent.com/IluvatarLabs/sitrep/main/scripts/get.sh`, and
+either one installs the latest `main` from the public repository. Name only the harnesses the machine has. The
+Claude Code plugin and the Pi extension run from the clone, and codex-reporter and opencode-reporter from its build, so
+the clone stays where it is while SITREP is installed.
+
+To pipe the secret from the server instead of typing it:
 
 ```sh
 ssh server "sed -n 's/^SITREP_TOKEN=//p' ~/.sitrep/server.env" \
-  | npx tsx scripts/install.ts --claude --codex --url http://192.0.2.10:7487 --token-stdin
+  | sh -c "$(curl -fsSL http://192.0.2.10:7487/get.sh)" -- --claude --codex --url http://192.0.2.10:7487 --token-stdin
 ```
 
-Check the dry run, then run it again with `--apply`. Leave out `--claude` or `--codex` where that tool is not installed.
-On the server machine itself, leave out `--url` and `--token-stdin`: the reporters then send to the local server, by
-the rule below, with the secret from the local `server.env`.
+It still shows the plan and asks before it applies. On the server machine itself, leave out `--url` and press Enter
+at the secret prompt: the reporters then send to the local server, by the rule below, with the secret from the local
+`server.env`. What the line runs after the build, if you would rather run it yourself in a clone: the installer with
+the same flags and `--token-stdin` (a dry run, the secret piped in as above), then the same with `--apply`.
 
-**Which URL the local reporters get.** With `--url`, both reporters use it. Without it, on a machine with a server
-config (`--server` in this run, or `~/.sitrep/server.env` already there), every run that sets up the reporters points
-them at that server, replacing a saved URL. The host is this run's `--bind`, else the saved `HOST`, else `127.0.0.1`;
-the port is this run's `--port`, else the saved `PORT`, else `7487`. `--bind` and `--port` set where the server
-listens, so the install refuses them without `--server`; to point the reporters at a server, use `--url`. A server
+**With no component named,** `npx tsx scripts/install.ts --apply` (and `scripts/uninstall.ts`) acts on the reporters
+already installed on this machine: the Claude Code plugin, the Codex and OpenCode reporters' services, and Pi's
+extension file. The plan names them; with none installed, it asks you to name what to install. The server is never
+picked this way ([Upgrade](#upgrade)). A machine's Update, Uninstall and "Install again with the admin secret" in
+Machines run it so, in the machine's own clone.
+
+**Which URL the local reporters get.** With `--url`, every reporter set up in that run uses it. Without it, on a
+machine with a server config (`--server` in this run, or `~/.sitrep/server.env` already there), every run that sets up
+the reporters points them at that server, replacing a saved URL. The host is this run's `--bind`, else the saved
+`HOST`, else `127.0.0.1`; the port is this run's `--port`, else the saved `PORT`, else `7487`. `--bind` and `--port`
+set where the server listens, so the install refuses them without `--server`; to point the reporters at a server, use `--url`. A server
 bound to `0.0.0.0` or `::` is reached at `127.0.0.1`. One bound to a specific address (`localhost`, `::1`, any `127.x`,
 or a LAN address such as `192.0.2.10`) is reached at that address (an IPv6 address in brackets). On a machine without
 a server config, pass `--url`: without it, a reporter set up for the first time sends to `http://127.0.0.1:7487`, and
@@ -119,6 +153,7 @@ What the install does, and nothing more:
   `claude plugin configure sitrep-reporter@sitrep --values-stdin` with the URL and secret on stdin. Claude Code records
   the marketplace and `enabledPlugins` in `~/.claude/settings.json`, saves the URL under `pluginConfigs` there, and keeps
   the secret in the system's secure credential store. Sessions report from their next start or after `/reload-plugins`.
+  The plugin also gives each session SITREP's [agent tools](#agent-tools), from its next start.
   To try the plugin in one session without any of this: `claude --plugin-dir <clone>/mod/claude-reporter`.
 - **Claude Code's telemetry:** the install merges into `~/.claude/settings.json` the `env` keys
   `CLAUDE_CODE_ENABLE_TELEMETRY=1`, `OTEL_LOGS_EXPORTER=otlp`, `OTEL_EXPORTER_OTLP_LOGS_PROTOCOL=http/json`,
@@ -137,14 +172,25 @@ What the install does, and nothing more:
   `[marketplaces.sitrep]` to `~/.codex/config.toml` (Codex reads the clone's `.agents/plugins/marketplace.json` in
   place). The second copies the plugin into Codex's plugin cache and enables it with `[plugins."sitrep-codex@sitrep"]`.
   Then it writes `~/.sitrep/codex-reporter.env` (mode 0600) and the `sitrep-codex-reporter` user service, and starts
-  it. Last, it trusts the plugin's hooks: see [Codex hook trust](#codex-hook-trust).
+  it, and copies the helper Codex's [agent tools](#agent-tools) entry runs to `~/.sitrep/codex-mcp-headers.sh` (mode
+  0700). Last, it trusts the plugin's hooks: see [Codex hook trust](#codex-hook-trust). Nothing is written into Codex's
+  configuration for the agent tools: that is yours to add.
+- **OpenCode:** the `sitrep-opencode-reporter` user service, started, with the settings file it shares with
+  codex-reporter, `~/.sitrep/codex-reporter.env` (mode 0600; written once when `--codex` is in the same run). Nothing
+  of OpenCode's is written and no `opencode` command is run. The reporter finds OpenCode 2's background service from
+  the registration file OpenCode keeps (`~/.local/state/opencode/service.json`, under `$XDG_STATE_HOME` when that is
+  set), never starts it, and speaks to it only through OpenCode's own client: it reads sessions, their events, asks
+  and models, and replies only with your answer to an open permission (Allow once, or Deny with your reason) or
+  question, never "always". It sees the sessions that service runs: the `opencode` terminal, the desktop app, and
+  `opencode run` while the service is up. A session idle when the reporter starts shows at its next event.
+- **Pi:** one file in Pi's extensions folder and `~/.sitrep/pi-reporter.env`: see [Pi](#pi).
 
-Each component you name is applied on its own, in the order server, Codex, Claude Code. One that is blocked is left
-out with the reason, and one whose command fails stops there. The others are still applied, except the reporters when
+Each component is applied on its own, the server first. One that is blocked is left out with the reason, and one
+whose command fails stops there. The others are still applied, except the reporters when
 this run's server was left out or failed. The install then exits non-zero.
 
 Running the install again is safe: it keeps a config that exists and changes only what you pass (`--url`, `--bind`,
-`--port`, the secret; the reporters' URL follows the rule above), rewrites the service unit, restarts the service and
+`--port`, the secret; the reporters' URL follows the rule above), rewrites the service units, restarts the services and
 trusts the Codex hooks again.
 
 ## Hermes
@@ -153,6 +199,57 @@ Hermes's sessions reach the dashboard through `hermes-reporter`, a sidecar conta
 read-only. It needs nothing installed in Hermes and never writes to it. Build the clone (`npm run build`), then start,
 stop, upgrade and read its logs with the commands in `hermes-reporter/README.md`. It reads the server address and
 secret from `~/.sitrep/codex-reporter.env`. Never mount the volume writable.
+
+## Pi
+
+Pi's sessions reach the dashboard through `pi-reporter`, a Pi extension that runs inside each `pi` process. It only
+observes: it never answers, types into, compacts or stops a session, and adds no tool, command or setting to Pi. A Pi
+session's panel reads "Answer in pi". What it reports is in `pi-reporter/README.md`.
+
+**Install** where Pi 1.6.1 or later runs: `--pi` in the [install line](#add-a-machine), or in the clone
+`npx tsx scripts/install.ts --pi` (a dry run), then the same with `--apply`. It checks `pi --version` first: no `pi` on
+the `PATH`, or a Pi older than 1.6.1 (`pi update` updates it), stops the step. It writes two files:
+
+- `~/.pi/agent/extensions/sitrep-reporter.ts` (under `$PI_CODING_AGENT_DIR` when that is set), mode 0644: three lines
+  that load the reporter from this clone. Pi loads every file in that folder, in every project, with no setting. The
+  file's first line marks it as SITREP's; a file at that path without it is someone else's, and the install stops
+  rather than overwrite it.
+- `~/.sitrep/pi-reporter.env` (mode 0600): the server URL and the admin secret, set as for the other reporters
+  ([Which URL the local reporters get](#add-a-machine)), and the [settings](#pi-extension-sitreppi-reporterenv) below.
+
+No Pi setting, session file or `settings.json` is read or written. Pi sessions started from then on report; an open one
+reports after `/reload` in it.
+
+**Update:** nothing to install. The file points at the clone, so the clone's update reaches each Pi session at its next
+start or after `/reload` in it. Running the Pi install again changes only the URL or the secret.
+
+**What it sees:** interactive `pi`, and print, JSON and RPC runs (print and JSON runs read as headless, so they never
+count as needing you). A session shows from its first message: a `pi` opened and quit sends nothing. A session waits on
+you while one of Pi's own dialogs (a confirmation, a choice, an input or an editor) is open in its terminal; a prompt an
+extension draws itself shows no Needs you, as in Pi's own status. Not seen: sessions started with `--no-extensions`, an
+SDK host that passes its own resource loader, and agents forked from Pi.
+
+**Its log** is `~/.sitrep/pi-reporter.log`, each line starting with its UTC time; the extension never writes to Pi's
+terminal. It says why a session reports nothing (a Pi older than 1.6.1, a bad `PI_REPORTER_CAPTURE`, a machine id that
+cannot be read) and when posting to the server began to fail and why.
+
+**Uninstall:** `npx tsx scripts/uninstall.ts --pi --apply` removes the extension file when its first line is SITREP's
+mark, and otherwise says it is not SITREP's and leaves it. The `extensions` folder stays. An open Pi session keeps the
+reporter until `/reload` or a restart. `--purge` also deletes `~/.sitrep/pi-reporter.env` and the log.
+
+## WSL
+
+On Windows, SITREP runs inside WSL; native Windows is not supported yet.
+
+- A session inside WSL is a Linux session, so run the Linux line ([Add a machine](#add-a-machine)) inside the
+  distribution.
+- codex-reporter and opencode-reporter run as user services, which need systemd in the distribution. Current Ubuntu on
+  WSL has it by default. In another distribution, add `systemd=true` under `[boot]` in `/etc/wsl.conf`, then restart WSL
+  with `wsl.exe --shutdown` in PowerShell.
+- The reporters run while the distribution runs ("systemd services will NOT keep your WSL instance alive", in
+  Microsoft's words). That is when its sessions run, but it makes a WSL distribution no place for the server.
+- A machine with sessions both in WSL and natively in Windows shows as two machines: two homes, two machine ids.
+- Claude Code Desktop's WSL sessions load no plugins, so they do not report.
 
 ## In a Claude Code session
 
@@ -170,6 +267,64 @@ The plugin adds one command:
 - `/sitrep mute` stops this session's text from the next turn on, on a machine at `full` capture: its rows still go,
   without their text. `/sitrep unmute` turns it back on. Kept for that session id across a plugin reload.
 
+## Agent tools
+
+The server offers two read-only MCP tools at `/api/fleet/mcp`, so an agent in Claude Code or Codex can read the board:
+
+- `fleet_status`: what needs you, what failed or is stuck, each machine with its plan windows and spend today, and one
+  row per live session with the state the dashboard shows. `machine` (a machine's id or whole name) narrows everything
+  to that machine; `state` narrows the rows to one state.
+- `session_detail`: one session, live or ended: its state, what it waits on, plan, agents, files, git, collisions,
+  messages between its agents, plan windows and resume command. `id` is a row's id from `fleet_status`, or the
+  session's own id where only one session has it.
+
+Each session in a result carries its link in the dashboard. Times are epoch milliseconds, costs are estimates, and
+unknown is `null`.
+
+**What they never return:** an open ask's content (its questions, plan or tool input) or kept text (full capture's
+prompts and output, agents' whole prompts and answers), whatever secret the caller holds. What they return is no more
+than a signed-out browser reads from the dashboard. They cannot answer, message or change a session. An agent that
+calls them hands what they return to its own model provider, as it does anything else it reads.
+
+**Who may call them:** the dashboard's own rule. While "Require sign-in to view" is off, anyone who can reach the
+server; while it is on, only a caller sending the admin secret in `X-Sitrep-Token`. At most 60 requests a minute from
+one address.
+
+**Claude Code** gets them with the plugin, with nothing to configure: the plugin's own MCP entry points at its
+`serverUrl` with `/api/fleet/mcp` added, and sends its saved secret. A session takes them at its start, so restart an
+open one after the install or an update: quit it, then `claude --resume`. `/mcp` lists the server as
+`plugin:sitrep-reporter:sitrep`, with its state. Claude Code's own permission rules decide whether it asks before a
+call; to let the tools run without asking, allow `mcp__plugin_sitrep-reporter_sitrep__*` in your Claude Code
+permissions (code.claude.com/docs/en/permissions).
+
+**Codex** cannot take them from the plugin; you register them yourself, and the install writes nothing into Codex's
+configuration. Add a machine gives the registration when Codex is picked, in one of two forms:
+
+- With "Require sign-in to view" off:
+
+  ```sh
+  codex mcp add sitrep --url http://192.0.2.10:7487/api/fleet/mcp
+  ```
+
+- With it on, or to keep working if you turn it on later, add to `~/.codex/config.toml`:
+
+  ```toml
+  [mcp_servers.sitrep]
+  url = "http://192.0.2.10:7487/api/fleet/mcp"
+  http_headers_helper = "/bin/sh ~/.sitrep/codex-mcp-headers.sh"
+  ```
+
+  The helper, which `install.ts --codex` keeps at `~/.sitrep/codex-mcp-headers.sh`, prints the `X-Sitrep-Token` header
+  from `~/.sitrep/codex-reporter.env`, so the secret is never in Codex's configuration, a command line or a URL.
+  `codex mcp add` cannot set a helper, hence the block.
+
+`codex mcp list` shows the server. `codex mcp remove sitrep` removes either form; uninstalling SITREP leaves
+`~/.codex/config.toml` as it is.
+
+**A large fleet:** past about 30 to 40 live sessions, a whole `fleet_status` is longer than Codex keeps of a tool's
+result, and Codex cuts its middle; past about 60, Claude Code saves it to a file and gives the agent its path. The
+summaries come first in the result, and `machine` and `state` narrow it.
+
 ## The record
 
 SITREP keeps a row for every turn, model request and tool call of every session. A session's **Turns** view shows
@@ -185,8 +340,9 @@ it.
 | `trace` (the default) | A row for each turn, model request and tool call: when, in which loop, the model and its tokens, the tool's name, how the call ended and its exit code, and two hashes: one of the tool and its input, by which a repeated call is seen, and one of the tool and the first 80 characters of a failed call's error, by which the same error is recognised across sessions. No text. The hashes are not salted: someone who reads the rows and guesses a call's exact input, or an error's opening words, can check the guess against them |
 | `full` | The rows with their text: prompts, the model's messages and visible reasoning, tool input and output. The Claude plugin also sends each agent's whole prompt and answer, as `fullPrompts` does. Each text is redacted on the machine by the reporters' secret rules and cut at 20,000 characters |
 
-- Set it with the Claude plugin's `capture` option ([Claude plugin options](#claude-plugin-options)) and with
-  `CODEX_REPORTER_CAPTURE` for Codex and Hermes. `/sitrep mute` stops one Claude session's text.
+- Set it with the Claude plugin's `capture` option ([Claude plugin options](#claude-plugin-options)), with
+  `CODEX_REPORTER_CAPTURE` for Codex, OpenCode and Hermes, and with `PI_REPORTER_CAPTURE` for Pi. `/sitrep mute` stops
+  one Claude session's text.
 - **One switch turns the record off for the whole fleet:** Settings → Server → Keep a record of turns and calls, or
   `SITREP_TRACE=off` as its default. Reporters then send no rows.
 - **Reading kept text needs a sign-in.** Rows, counts, issues and feedback are read like everything else. A row's
@@ -216,9 +372,11 @@ it.
 |---|---|
 | 7487/tcp on the server | Everything: the reporters' API, the dashboard, and its live stream (Server-Sent Events). `PORT` changes it |
 | 5173 on a development machine | The Vite dev server, only under `npm run dev` |
+| 443/tcp outbound from the server | Phone notices, to the push service of each browser that turned them on (Google's for Chrome, Apple's for Safari, Mozilla's for Firefox); only while some device has them on ([From a phone](#from-a-phone)) |
 
 Reporters only make outbound connections. `codex-reporter` talks to the local Codex daemon over its Unix socket, not a
-port.
+port, and `opencode-reporter` to OpenCode's background service on the same machine, at the address OpenCode
+registered.
 
 ## Settings
 
@@ -230,11 +388,13 @@ retention of 1 hour or more, timers of 1 second or more and stuck thresholds of 
 the answering and feed settings in the reply to their next report. Settings also lists the price table and, under
 About, the address, port, allowed hosts, time zone and log level, which only `server.env` and a restart change.
 
-**In the env files.** The server and `codex-reporter` read their settings from env files (`KEY=VALUE` lines) through
-`node --env-file`. Change one, then restart its service (`systemctl --user restart sitrep` or `sitrep-codex-reporter`,
-or re-run the install).
+**In the env files.** The server, `codex-reporter` and `opencode-reporter` read their settings from env files
+(`KEY=VALUE` lines) through `node --env-file`. Change one, then restart its service (`systemctl --user restart sitrep`,
+`sitrep-codex-reporter` or `sitrep-opencode-reporter`, or re-run the install). The Pi extension reads its file when Pi
+loads it: a session's start, or `/reload` in it.
 The tables list every setting each program reads, with the default it uses when the setting is unset or empty.
-`scripts/server.env.example` and `scripts/codex-reporter.env.example` carry the same list.
+`scripts/server.env.example`, `scripts/codex-reporter.env.example` and `scripts/pi-reporter.env.example` carry the same
+list.
 
 ### Server: `~/.sitrep/server.env`
 
@@ -271,19 +431,34 @@ already in the environment, such as one from the service's `server.env`, wins ov
 
 A timer, retention or stuck setting that is not a number of 0 or more reads as its default.
 
-### Codex reporter: `~/.sitrep/codex-reporter.env`
+### Codex and OpenCode reporters: `~/.sitrep/codex-reporter.env`
+
+One file serves codex-reporter, opencode-reporter and the Hermes sidecar.
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `CODEX_REPORTER_SERVER_URL` | `http://127.0.0.1:7487` | Where reports go |
 | `CODEX_REPORTER_TOKEN` | none | The server's admin secret |
-| `CODEX_REPORTER_RESPOND` | `everything` | How far Codex sessions here take answers: `off`, `questions`, `questions-and-plans` or `everything` |
+| `CODEX_REPORTER_RESPOND` | `everything` | How far Codex and OpenCode sessions here take answers: `off`, `questions`, `questions-and-plans` or `everything`. An OpenCode permission needs `everything`; its questions, `questions` or more |
 | `CODEX_REPORTER_ACTIVITY_FEED` | on | Send the activity feed of a loop someone is watching; on unless `off`, `false` or `0`. Answering needs it on |
-| `CODEX_REPORTER_CAPTURE` | `trace` | What this machine sends of each session's [record](#the-record): `off`, `trace` or `full`. `hermes-reporter` reads the same key. Any other value stops the reporter at start |
-| `CODEX_REPORTER_CODEX_BIN` | `codex` | The `codex` executable it runs to find the Codex daemon, looked up on the service's `PATH` |
+| `CODEX_REPORTER_CAPTURE` | `trace` | What this machine sends of each session's [record](#the-record): `off`, `trace` or `full`. `opencode-reporter` and `hermes-reporter` read the same key. Any other value stops the reporter at start |
+| `CODEX_REPORTER_CODEX_BIN` | `codex` | The `codex` executable codex-reporter runs to find the Codex daemon, looked up on the service's `PATH` |
+| `XDG_STATE_HOME` | `~/.local/state` | Where opencode-reporter looks for OpenCode's `opencode/service.json`. Set it only where OpenCode's state folder is somewhere else |
 
-Like Codex and Claude Code themselves, it also follows `CODEX_HOME` (default `~/.codex`) to find Codex's session files
-and `CLAUDE_CONFIG_DIR` (default `~/.claude`) for the machine id it shares with the Claude plugin.
+Like Codex and Claude Code themselves, codex-reporter also follows `CODEX_HOME` (default `~/.codex`) to find Codex's
+session files, and both reporters follow `CLAUDE_CONFIG_DIR` (default `~/.claude`) for the machine id they share with
+the Claude plugin.
+
+### Pi extension: `~/.sitrep/pi-reporter.env`
+
+Read once when Pi loads the extension; a missing file means every default.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `PI_REPORTER_SERVER_URL` | `http://127.0.0.1:7487` | Where reports go |
+| `PI_REPORTER_TOKEN` | empty | The server's admin secret, sent as `X-Sitrep-Token` |
+| `PI_REPORTER_CAPTURE` | `trace` | What this machine's Pi sessions send of their [record](#the-record): `off`, `trace` or `full`. Any other value makes the extension report nothing and log the value once |
+| `PI_REPORTER_ACTIVITY_FEED` | on | Send the activity feed of a session someone is watching; on unless `off`, `false` or `0` |
 
 ### Claude plugin options
 
@@ -311,22 +486,29 @@ its default.
 | Server | `~/.sitrep/server.env` | Server settings with the admin secret (0600) |
 | Server | `~/.sitrep/data/` | The database |
 | Server | `~/.config/systemd/user/sitrep.service`, or `~/Library/LaunchAgents/dev.sitrep.server.plist` | The service. Its log: `journalctl --user -u sitrep`, or `~/.sitrep/server.log` on macOS |
-| Codex machine | `~/.sitrep/codex-reporter.env` | Reporter settings with the admin secret (0600) |
+| Codex or OpenCode machine | `~/.sitrep/codex-reporter.env` | Reporter settings with the admin secret (0600), shared by codex-reporter, opencode-reporter and the Hermes sidecar |
 | Codex machine | `~/.config/systemd/user/sitrep-codex-reporter.service`, or `~/Library/LaunchAgents/dev.sitrep.codex-reporter.plist` | The service. Its log: `journalctl --user -u sitrep-codex-reporter`, or `~/.sitrep/codex-reporter.log`; each line starts with its UTC time |
 | Codex machine | `~/.sitrep/codex-hooks.ndjson` (and `.1`) | The spool the plugin's hooks append to; owner-only, rotated at 5 MB |
 | Codex machine | `~/.sitrep/codex-reporter-state.json` | What codex-reporter keeps across restarts: the dashboard deliveries it acted on and each session's git base (0600) |
+| Codex machine | `~/.sitrep/codex-mcp-headers.sh` | The helper that gives Codex's [agent tools](#agent-tools) entry the secret (0700) |
 | Codex machine | `~/.codex/config.toml`, Codex's plugin cache, `~/.codex/.hook-trust/` | The marketplace and plugin entries `codex plugin` wrote, and the trust the install wrote for our hooks |
+| OpenCode machine | `~/.config/systemd/user/sitrep-opencode-reporter.service`, or `~/Library/LaunchAgents/dev.sitrep.opencode-reporter.plist` | The service. Its log: `journalctl --user -u sitrep-opencode-reporter`, or `~/.sitrep/opencode-reporter.log`; each line starts with its UTC time |
+| OpenCode machine | `~/.sitrep/opencode-reporter-state.json` | What opencode-reporter keeps across restarts: the dashboard deliveries it acted on and each session's git base (0600) |
+| Pi machine | `~/.pi/agent/extensions/sitrep-reporter.ts` (under `$PI_CODING_AGENT_DIR` when set) | The extension file that loads the reporter from the clone (0644) |
+| Pi machine | `~/.sitrep/pi-reporter.env` | The Pi extension's settings with the admin secret (0600) |
+| Pi machine | `~/.sitrep/pi-reporter.log` | The Pi extension's log; each line starts with its UTC time |
 | Claude machine | `~/.claude/settings.json` | The marketplace, `enabledPlugins` and `pluginConfigs` entries `claude plugin` wrote (the secret is in the system's secure credential store), and the telemetry `env` keys and `otelHeadersHelper` the install wrote |
 | Claude machine | `~/.sitrep/claude-otel-token` | The admin secret the telemetry headers helper sends (0600) |
-| Each reporter machine | `~/.claude/sitrep-machine-id` (under `$CLAUDE_CONFIG_DIR` when set) | The machine id both reporters share |
+| Each reporter machine | `~/.claude/sitrep-machine-id` (under `$CLAUDE_CONFIG_DIR` when set) | The machine id every reporter on it shares |
 
-The services record the `PATH` of the shell that ran the install, so `codex-reporter` can find `codex` and `git`.
+The services record the `PATH` of the shell that ran the install, so the reporters can find `codex` and `git`.
 Re-run the install after moving Node or Codex.
 
 ## Security: one owner, one secret
 
 One owner holds one admin secret, and the server speaks plain HTTP on a home LAN treated as trusted. A machine off the
-LAN reaches the server through an SSH tunnel ([Off the LAN](#off-the-lan)). What that means:
+LAN reaches the server through an SSH tunnel ([Off the LAN](#off-the-lan)), and a phone over your own private network
+with HTTPS in front ([From a phone](#from-a-phone)). What that means:
 
 - **One secret everywhere.** Every reporter machine holds the same admin secret, and it travels in clear on every
   report over plain HTTP. Anyone who can watch the LAN can copy it.
@@ -335,7 +517,8 @@ LAN reaches the server through an SSH tunnel ([Off the LAN](#off-the-lan)). What
 - **Reading is open.** Anyone who can reach port 7487 sees every session without signing in: names, machines, paths,
   branches, plan steps, bounded, redacted excerpts of prompts, answers, commands, failed-tool output and messages
   agents send each other, and each session's record without its text: its turns, model requests and tool calls with
-  their times, models, token counts and outcomes.
+  their times, models, token counts and outcomes. The [agent tools](#agent-tools) return the same, without open asks or
+  kept text.
 - **What leaves each machine.** The reports carry all of that in clear over the LAN. Their free text is redacted on the
   machine and cut to fixed lengths. While a session waits on you, its report also carries the open ask as the native
   prompt shows it, redacted: the questions, the plan, or the tool call and its input, including the redacted Codex patch
@@ -347,6 +530,11 @@ LAN reaches the server through an SSH tunnel ([Off the LAN](#off-the-lan)). What
   account's email, user and organization ids (prompt and response text arrive as `<REDACTED>`); it crosses the LAN in
   clear like the reports. The server reads only the `api_request` events' usage fields (request, session and agent ids,
   model, token counts) and drops everything else unstored and unlogged.
+- **What a phone notice sends.** While a device has notifications on ([From a phone](#from-a-phone)), each notice goes
+  from the server, encrypted to that device, through its browser's push service (Google's, Apple's or Mozilla's):
+  "Needs you", the session's name, its project and its machine, and a link to the ask. Never a question, plan, tool or
+  answer. The push service sees the device's push address, the notice's size and time, how long to keep it and how
+  urgent it is, not its text. The phone's own settings decide whether its lock screen shows the text.
 
 Ways to narrow it, from least to most work:
 
@@ -357,8 +545,10 @@ Ways to narrow it, from least to most work:
   only lets a machine report.
 - Use an SSH tunnel from the laptop ([Off the LAN](#off-the-lan)): it encrypts the secret and your sign-in, and the
   dashboard at `localhost` is a secure context, so browser notifications work.
-- Put a TLS-terminating reverse proxy in front of the server and list its host name in `SITREP_ALLOWED_HOSTS`. The
-  server has no built-in HTTPS. You need HTTPS only if the server is reached other than over the LAN, a tunnel or a VPN.
+- Put a TLS-terminating proxy in front of the server and list its host name in `SITREP_ALLOWED_HOSTS`. The server has
+  no built-in HTTPS. You need HTTPS for the phone page, and wherever the server is reached other than over the LAN, a
+  tunnel or a VPN. A proxy on the server machine that meets [its requirements](#from-a-phone) is trusted for the
+  client's address and for HTTPS.
 
 **Rotating the secret.** Put a new value in `server.env` and restart the server:
 
@@ -370,17 +560,23 @@ systemctl --user restart sitrep
 On macOS, `sed -i` is `sed -i ''` and the restart is `launchctl kickstart -k gui/$(id -u)/dev.sitrep.server`.
 `printf` is the shell's own, so the new secret is never on a command line. Then, on each machine, re-run the reporter
 install with the new secret on `--token-stdin` and `--apply`. That updates the Claude plugin's option, the telemetry
-token file and `codex-reporter.env`, and restarts codex-reporter. Settings → About gives these commands, and the one that reads the
-secret, for the server's OS. The new secret also ends every browser sign-in, so sign in again with it. Otherwise a
-sign-in lasts 400 days unused in that browser, and each use renews it.
+token file, `codex-reporter.env` and `pi-reporter.env`, and restarts codex-reporter and opencode-reporter; a Pi session
+takes it at its next start or `/reload`. Settings → About gives these commands, and the one that reads the
+secret, for the server's OS. The new secret also ends every browser sign-in, so sign in again with it, and every
+device's notifications, so turn them on again on each phone. Otherwise a sign-in lasts 400 days unused in that browser,
+and each use renews it.
 
 ## Back up and restore
 
 Everything the dashboard keeps is the SQLite database on the server: sessions, agents, events, chart samples and
 History with its record, for as long as the retention settings say. It holds no transcripts unless a machine is set to keep text
 (`capture` at `full`, or `fullPrompts`), and it does not back up any provider session:
-Claude Code and Codex keep those on each machine (`~/.claude`, `~/.codex`), and restoring the dashboard cannot bring a
-session back.
+each harness keeps those on its own machine (Claude Code in `~/.claude`, Codex in `~/.codex`), and restoring the
+dashboard cannot bring a session back.
+
+The database also holds the server's key pair for phone notices and each device's push address, so a restored backup
+keeps notifications working, and every backup holds that private key, as it holds every sign-in's hash: keep backups
+private. A new, empty database makes a new key pair: turn notifications on again on each phone.
 
 **From the dashboard:** Settings → About → Download backup (signed in) gives a consistent copy of the database
 (SQLite's online backup, page for page) without stopping or holding the server. Keep `server.env` too: it holds the admin secret.
@@ -408,26 +604,33 @@ carries a value it does not know, such as a new kind of event, and the reporter 
 first ([Back up and restore](#back-up-and-restore)). The server applies a new version's database migrations by itself
 when it starts, and going back to an older version can mean restoring that backup.
 
-On each machine:
+On each machine, run the line you installed it with again: it updates `~/sitrep`, fast-forward only, rebuilds it and
+re-applies the install after `y`. Or, in the machine's clone, wherever it is:
 
 ```sh
-git pull
+git pull --ff-only
 npm ci
-npm run build                 # a machine without the server: npm run build -w codex-reporter, or nothing for Claude only
+npm run build
+npx tsx scripts/install.ts --apply      # the reporters installed here; the server is never picked by itself
 ```
+
+This is the Update command a machine's row in Machines gives. With no component named, the install re-applies each
+reporter installed on the machine. What each part needs:
 
 - **Server:** `systemctl --user restart sitrep` (macOS: `launchctl kickstart -k gui/$(id -u)/dev.sitrep.server`),
   or re-run `npx tsx scripts/install.ts --server --apply`. Running sessions stay on the dashboard in their last state
   and carry on when their reporters next send.
-- **Codex:** re-run `npx tsx scripts/install.ts --codex --apply`. It copies the new plugin into Codex's cache, trusts
-  its hooks again and restarts codex-reporter; the configs are kept.
-- **Claude Code:** re-run `npx tsx scripts/install.ts --claude --apply` (the machine's Update command in Machines does
-  `git pull`, `npm ci` and this). It runs `claude plugin update`, so Claude Code takes the clone's new version. Then
+- **Codex:** the install copies the new plugin into Codex's cache, trusts its hooks again and restarts codex-reporter;
+  the configs are kept.
+- **OpenCode:** the install restarts opencode-reporter; its config is kept.
+- **Claude Code:** the install runs `claude plugin update`, so Claude Code takes the clone's new version. Then
   restart each open Claude Code session: quit it, then `claude --resume`, which keeps the conversation. New sessions
   take the new plugin at once. The same restart loads telemetry settings the install first wrote or changed. The
   install keeps the telemetry settings, unless the server address or the helper changed, and keeps the admin secret
   already on the machine (`~/.sitrep/claude-otel-token`). With no secret at all, it leaves Claude Code out and says to
   re-run with `--token-stdin`.
+- **Pi:** the extension loads from the clone, so each open Pi session takes the new code after `/reload` in it, and a
+  new one at its start.
 - **Hermes:** on the Hermes machine, once its clone is built, `docker restart sitrep-hermes-reporter`
   (`hermes-reporter/README.md`).
 
@@ -443,6 +646,12 @@ machine's Update command, then restart (resume) the session.
 over the copy shipped in `server/model_prices_and_context_window.json`. Settings shows which one is in use and why a
 fetch failed. To refresh the shipped copy, download the file from LiteLLM's repository into that path and update
 `SNAPSHOT_AS_OF` in `server/src/fleet/pricing.ts`. Overrides go in `prices.json`.
+
+A Codex request is priced at the tier Codex recorded for it: one in fast, flex or ultrafast mode at the model's own
+prices for that mode where the table has them, else at its standard prices; a request with no recorded tier, as in
+older Codex versions and session files, at the standard rate. Settings → Prices lists each model's tier prices and says
+so. An override in `prices.json` replaces a model's row whole and carries no tier prices, so that model's tiers are
+priced at its standard rates.
 
 ## Codex hook trust
 
@@ -484,13 +693,59 @@ Point the laptop's reporters at the tunnel:
 
 ```sh
 ssh server "sed -n 's/^SITREP_TOKEN=//p' ~/.sitrep/server.env" \
-  | npx tsx scripts/install.ts --claude --codex --url http://127.0.0.1:7487 --token-stdin --apply
+  | npx tsx scripts/install.ts --url http://127.0.0.1:7487 --token-stdin --apply
 ```
 
 The laptop then reports only while the tunnel runs, on the LAN or off it. Keep the tunnel up whenever you work, or
 switch back with `--url http://192.0.2.10:7487` when you are home. `--url` moves Claude Code's telemetry endpoint with
 the plugin's URL, but Claude Code reads it at start: a session started before the switch sends its usage to the old
-address until restarted.
+address until restarted. Pi sessions take a new URL at their next start or `/reload`.
+
+### From a phone
+
+The phone page, `/phone/` on the server, lists what needs you: tap one to see the question, permission or plan and answer
+it. It installs on the home screen and gets a notification when a session starts needing
+you. A phone reaches it over your own private network with HTTPS in front, on a name the phone trusts: a browser gives
+a page notifications only over HTTPS. With Tailscale:
+
+1. **Tailscale** on the server machine and on the phone, signed in to the same tailnet. In Tailscale's admin console,
+   on the DNS page, turn on MagicDNS and, under HTTPS Certificates, Enable HTTPS. Your machine names and your tailnet's
+   name then go into the public Certificate Transparency log: do not do this if the server's name says something you
+   would keep private.
+2. **HTTPS to the server,** on the server machine:
+
+   ```sh
+   tailscale serve --bg 7487
+   ```
+
+   It answers at `https://<machine>.<tailnet>.ts.net` and passes each request to `127.0.0.1:7487`, so the server must
+   listen on loopback: `--bind 0.0.0.0`, as in [Deploy](#deploy-the-server), or `127.0.0.1`.
+3. **Allow the name:** add `<machine>.<tailnet>.ts.net` to `SITREP_ALLOWED_HOSTS` in `server.env`, and restart the
+   server.
+4. **On the phone,** open `https://<machine>.<tailnet>.ts.net/phone/`.
+   - iPhone (iOS 16.4 or later): Share → Add to Home Screen, open SITREP from its icon, sign in there, and turn
+     Notifications on. In Safari itself, outside the Home Screen app, there are no notifications.
+   - Android: in Chrome, sign in and turn Notifications on. Chrome's menu can also add the page to the home screen.
+
+**What a notice says:** "Needs you", the session's name, and its project and machine; tapping it opens the ask. A
+session brings one notice each time it starts needing you, and a later one for the same session replaces it on the
+device. Stuck, failed and plan-window notices stay in the dashboard. Every device with notifications on, under any
+sign-in, gets every notice; a claim quiets none. What it reveals, and to whom: [Security](#security-one-owner-one-secret).
+The push service keeps a notice for an offline phone up to 6 hours. A notice still reaches a phone whose Tailscale is
+off, but the page needs the server: turn Tailscale on to open it.
+
+**When notices stop:** signing out on that phone, Sign out everywhere, and a new admin secret each end its notices, as
+does a new database (a restored backup keeps them). Sign in and turn Notifications on again.
+
+**On a desktop** the page works too, and its switch turns these notices on for that browser; they arrive with no SITREP
+page open. The dashboard's own notices have a separate switch, in Settings → This browser.
+
+**Another proxy** works in Tailscale's place if it runs on the server machine, connects to the server over loopback,
+and sets `X-Forwarded-Proto` and `X-Forwarded-For` itself, replacing what the client sent; Tailscale Serve does all
+three. The server trusts those headers only from loopback. Behind such a proxy it sees each phone's own address (for
+the sign-in lockout and its log) and that the page came over HTTPS (the sign-in cookie is then `Secure`). A proxy that
+passed a client's own `X-Forwarded-Proto` through would let that client claim HTTPS. A proxy that connects to the
+server's LAN address is an ordinary client: the page works, and every phone shares the proxy's address.
 
 ## Check a machine
 
@@ -501,8 +756,10 @@ npx tsx scripts/doctor.ts
 It changes nothing. It checks Node, the clone and its build, the Claude plugin and its saved secret, and Claude Code's
 telemetry: the settings the install writes, that they send to where the plugin reports, and the headers helper, run as
 Claude Code runs it (its output is never printed). It checks the Codex plugin and its hook trust, the codex-reporter
-service, the server each reporter sends to (`/api/fleet/state`), and whether that server takes each admin secret a
-config here holds for it (codex-reporter's, the telemetry token file's and, on the server machine, `server.env`'s). It
+service, the opencode-reporter service and OpenCode's registration file (it never runs `opencode`), Pi's version, its
+extension file (SITREP's, pointing at this clone) and `pi-reporter.env`, the server each reporter sends to
+(`/api/fleet/state`), and whether that server takes each admin secret a config here holds for it (codex-reporter's,
+Pi's, the telemetry token file's and, on the server machine, `server.env`'s). It
 checks whether this machine's reporter versions fit, as the server judges them for Machines (a version no live session
 reports is "last reported"), and the machine id. A sender whose secret it cannot check gets a line saying why (the
 plugin's own copy is in Claude Code's secure storage, which doctor cannot read). Each problem prints the command that
@@ -519,13 +776,16 @@ it; Settings → About gives the server's. Run them on that machine, in its clon
 | To | Linux (systemd) | macOS (launchd) |
 |---|---|---|
 | Check the machine | `npx tsx scripts/doctor.ts` | the same |
-| Update it | `git pull && npm ci && npm run build -w codex-reporter && npx tsx scripts/install.ts --claude --codex --apply` (leave out the Codex build and `--codex`, or `--claude`, where that tool is not installed), then restart each open Claude Code session: quit it, then `claude --resume`. With no admin secret on the machine, the installer leaves Claude Code out, applies Codex, and says to re-run with `--token-stdin` | the same |
+| Update it | `git pull --ff-only && npm ci && npm run build && npx tsx scripts/install.ts --apply` (the reporters installed here), then restart each open Claude Code session (quit it, then `claude --resume`) and `/reload` in each open Pi session. With no admin secret on the machine, the installer leaves Claude Code out, applies the others, and says to re-run with `--token-stdin` | the same |
 | Trust the Codex hooks | `npx tsx scripts/install.ts --codex --apply` (or Codex's `/hooks`) | the same |
 | Restart codex-reporter | `systemctl --user restart sitrep-codex-reporter` | `launchctl kickstart -k gui/$(id -u)/dev.sitrep.codex-reporter` |
 | Read codex-reporter's log | `journalctl --user -u sitrep-codex-reporter -e` | `tail -n 50 ~/.sitrep/codex-reporter.log` |
+| Restart opencode-reporter | `systemctl --user restart sitrep-opencode-reporter` | `launchctl kickstart -k gui/$(id -u)/dev.sitrep.opencode-reporter` |
+| Read opencode-reporter's log | `journalctl --user -u sitrep-opencode-reporter -e` | `tail -n 50 ~/.sitrep/opencode-reporter.log` |
+| Read the Pi extension's log | `tail -n 50 ~/.sitrep/pi-reporter.log` | the same |
 | Restart the server | `systemctl --user restart sitrep` | `launchctl kickstart -k gui/$(id -u)/dev.sitrep.server` |
 | Read the server's log | `journalctl --user -u sitrep -e` | `tail -n 50 ~/.sitrep/server.log` |
-| Uninstall | `npx tsx scripts/uninstall.ts --claude --codex --apply` | the same |
+| Uninstall | `npx tsx scripts/uninstall.ts --apply` (the reporters installed here) | the same |
 
 | Symptom | Check |
 |---|---|
@@ -535,6 +795,9 @@ it; Settings → About gives the server's. Run them on that machine, in its clon
 | No Codex sessions from a machine | Is codex-reporter running? Run `scripts/doctor.ts`, then read its log, which names any session whose report it could not build, with the error. It needs Node 22.15 or later, and `codex` and `git` on the `PATH` the install recorded |
 | A machine's Codex hooks are off | Re-run `npx tsx scripts/install.ts --codex --apply`, which trusts them ([Codex hook trust](#codex-hook-trust)) |
 | A Codex session says "Answer in its terminal" or "Answer in the Codex app" | Only threads in the machine's Codex daemon can be answered: CLI sessions and desktop-app remote projects. Desktop-app local projects (they read "Answer in the Codex app"), `codex exec`, CLI sessions started with `--no-daemon`, `--profile` or most `-c` overrides, and machines without the daemon are watch-only |
+| OpenCode sessions don't appear | Only OpenCode 2's background service is seen: the `opencode` terminal, the desktop app and `opencode run` while it is up. Not `--standalone`, `--server <url>`, `opencode acp`, a plain `opencode serve`, a disabled service, or OpenCode 1 (npm `opencode-ai`). Is opencode-reporter running? Its log reads `no OpenCode background service (<why>); waiting` while it finds none. Where OpenCode's state folder is not `~/.local/state`, set `XDG_STATE_HOME` in `~/.sitrep/codex-reporter.env` and restart the reporter. A session idle when the reporter started shows at its next event |
+| A Pi session doesn't appear | It shows from its first message. Pi must be 1.6.1 or later and started without `--no-extensions`. The extension's log, `~/.sitrep/pi-reporter.log`, says why it reports nothing |
+| Pi says `Failed to load extension ".../sitrep-reporter.ts"` | The clone moved or was deleted: the extension file loads the reporter from the clone's path. Run `npx tsx scripts/install.ts --pi --apply` in the clone where it is now, then `/reload` in Pi |
 | Claude sessions show the old plugin after an upgrade (Machines: "outdated") | Run the machine's Update command (Machines), then restart (resume) the session, or start a new one |
 | A Claude session's usage and cost stay "—" or stop rising | Run `scripts/doctor.ts` on its machine. If Claude Code's telemetry is not set up, run `npx tsx scripts/install.ts --claude --token-stdin --apply` as in [Add a machine](#add-a-machine), then restart (resume) the session, since Claude Code reads the settings only at start. Refused telemetry exports are listed under that machine's "N refused" (401: a missing or wrong secret in `~/.sitrep/claude-otel-token`). Until the machine id exists, the headers helper fails and Claude Code sends nothing; doctor says so |
 | After an upgrade, a session's reporter reads "update" (Machines: "outdated"), and its asks and message box read "Answer in its terminal" | Its reporter is older than the server supports (claude-reporter 0.2.0, codex-reporter 0.3.0), so the dashboard cannot answer it. Run the machine's Update command, then restart (resume) each open Claude Code session; or update and restart codex-reporter ([Upgrade](#upgrade)) |
@@ -542,27 +805,44 @@ it; Settings → About gives the server's. Run them on that machine, in its clon
 | Nothing reports from a machine, and a reporter says this machine's id cannot be read | The reporter names the file, which cannot be read or holds no id; no reporter makes a new id over it. Fix its permission (`chmod 644`: the Hermes sidecar reads it as another user) or delete it. A new id makes a new machine row, and the old row stays in Machines until you Remove it |
 | The server does not start | Its log (`journalctl --user -u sitrep -e`, or `~/.sitrep/server.log`). It needs Node 24 |
 | The server stops when you log out of the server machine | `loginctl enable-linger $USER` |
-| A machine reads Silent | Its reporters cannot reach the server (it slept, left the LAN, or the server restarted). They send again when they can. Remove a machine you no longer use. The logs of codex-reporter and the Hermes sidecar say, per session, when posting its reports began to fail and why (a connection error, no answer within 15 s, or an HTTP status), and when the server answered again |
+| A machine reads Silent | Its reporters cannot reach the server (it slept, left the LAN, or the server restarted). They send again when they can. Remove a machine you no longer use. The logs of codex-reporter, opencode-reporter, the Pi extension and the Hermes sidecar say, per session, when posting its reports began to fail and why (a connection error, no answer within 15 s, or an HTTP status), and when the server answered again |
 | A machine is listed twice | Its id file was deleted, so it reports under a new id. Remove the old row in Machines (Remove silent) |
-| Notifications read "Needs HTTPS or localhost" | Browsers allow notifications only on a secure context: open the dashboard at `localhost` through the tunnel, whose command Settings → This browser shows beside it |
+| Notifications read "Needs HTTPS or localhost" | Browsers allow notifications only on a secure context: open the dashboard at `localhost` through the tunnel, whose command Settings → This browser shows beside it; open the phone page at its HTTPS name ([From a phone](#from-a-phone)) |
+| The phone page's Notifications switch is off and says why | "Add to Home Screen to turn on": on an iPhone, Share → Add to Home Screen, then open SITREP from its icon. "Blocked in this browser's site settings": allow notifications for the site there. "Sign in to turn on": sign in on that page. "Not supported in this browser": use another browser. With no admin secret on the server, the switch is absent |
+| Phone notices stop arriving | Signing out on the phone, Sign out everywhere, a new admin secret and a new database each end a device's notices: sign in and turn Notifications on again. The server's log names a push service that refused a notice, with its status |
+| `/mcp` lists `sitrep` as failed, or Codex says the `sitrep` server failed or timed out | The server was stopped or unreachable when the session started (Codex waits 30 s, its `startup_timeout_sec`); the session runs on without the tools, and a new one has them once the server answers. A server older than the plugin answers 404 until it is updated. With "Require sign-in to view" on, a wrong or empty secret is refused: re-run the install with `--token-stdin`. Claude Code then shows its own sign-in fallback ("Dynamic Client Registration rejected" and an Authenticate option); Authenticate cannot help, since SITREP takes only its admin secret, and the status line reads "token refused". A `serverUrl` hand-edited to end in `/` gives an address nothing answers |
+| Codex says "MCP client for `sitrep` failed to start", with "HTTP 401" and "sign-in required" | "Require sign-in to view" is on, and the tools were added with `codex mcp add`, which sends no secret; `codex mcp login` cannot help. Run `codex mcp remove sitrep`, then add the `config.toml` block in [Agent tools](#agent-tools) |
 
 ## Uninstall
 
+With the line, from anywhere (it shows the plan and asks before it applies):
+
 ```sh
-npx tsx scripts/uninstall.ts --claude --codex --server            # dry run
-npx tsx scripts/uninstall.ts --claude --codex --server --apply
+curl -fsSL https://raw.githubusercontent.com/IluvatarLabs/sitrep/main/scripts/get.sh | sh -s -- --uninstall --claude --codex
 ```
 
-Name the components the machine has. It stops and deletes the services, and removes both plugins and this
-repository's marketplaces with the providers' own commands: `claude plugin uninstall sitrep-reporter@sitrep --scope user`
-(which also deletes the plugin's saved options and secret), `claude plugin marketplace remove sitrep --scope user`,
+It runs the uninstaller in `~/sitrep`, with no fetch or build, so the version that installed is the one that removes,
+and ends by saying that `~/sitrep` stays: delete it to remove SITREP's files. A clone somewhere else is uninstalled in
+place:
+
+```sh
+npx tsx scripts/uninstall.ts                  # dry run: the reporters installed here
+npx tsx scripts/uninstall.ts --apply
+```
+
+With no component named it removes the reporters installed on the machine. Name components (`--server`, `--claude`,
+`--codex`, `--opencode`, `--pi`) to remove only those; the server goes only when `--server` is named. It stops and
+deletes the services, and removes both plugins and this repository's marketplaces with the providers' own commands:
+`claude plugin uninstall sitrep-reporter@sitrep --scope user` (which also deletes the plugin's saved options and secret), `claude plugin marketplace remove sitrep --scope user`,
 `codex plugin remove sitrep-codex@sitrep` (which also deletes Codex's cached copy) and
 `codex plugin marketplace remove sitrep`. With `--claude` it also removes the telemetry keys the install added to
 `~/.claude/settings.json`, only while `otelHeadersHelper` still runs our helper; telemetry settings of anything else
-stay. It prints where the Codex hook trust stays ([Codex hook trust](#codex-hook-trust)). With `--purge` it also
-deletes the named components' data: the configs, the telemetry token file (`~/.sitrep/claude-otel-token`), the
-server's database, the logs, codex-reporter's saved state and the Codex hook spool. Back up the database first if you
-want History.
+stay. It prints where the Codex hook trust stays ([Codex hook trust](#codex-hook-trust)), and that Codex's agent tools,
+if you added them, are removed with `codex mcp remove sitrep`; `~/.codex/config.toml` is left as it is. Pi's extension
+file goes only when it is SITREP's ([Pi](#pi)). With `--purge` it also deletes the named components' data: the
+configs, the telemetry token file (`~/.sitrep/claude-otel-token`), the server's database, the logs, codex-reporter's
+and opencode-reporter's saved state, the Codex hook spool and the agent tools' helper. `codex-reporter.env` goes only
+when neither codex-reporter nor opencode-reporter stays. Back up the database first if you want History.
 
 It keeps the machine id (`~/.claude/sitrep-machine-id`), even with `--purge`, so a reinstall does not show the
 machine twice. To take a machine off the dashboard, uninstall it, then Remove it in Machines.
@@ -570,5 +850,5 @@ machine twice. To take a machine off the dashboard, uninstall it, then Remove it
 Without `--purge`, `--server` keeps `~/.sitrep/server.env`, so install still treats the machine as a server host
 ([Which URL the local reporters get](#add-a-machine)). A later `install --claude` or `--codex` without `--url` then
 points those reporters at this machine's old server address; `--purge`, or `--url` on that install, avoids it.
-Nothing you wrote in `~/.claude/settings.json` or `~/.codex/hooks.json` is touched, and no provider session is
-deleted.
+Nothing you wrote in `~/.claude/settings.json` or `~/.codex/hooks.json` is touched, nor any OpenCode or Pi setting,
+and no provider session is deleted.

@@ -1,5 +1,5 @@
 // Every shell command the GUI hands out, in one place, from docs/OPERATIONS.md (Add a machine, Troubleshooting, Security,
-// Off the LAN, Check a machine): the per-OS fix commands for a machine, the server's own, and the install steps. A command is
+// Off the LAN, Check a machine): the per-OS fix commands for a machine, the server's own, and Add a machine's steps. A command is
 // shown on one row with Copy; the text itself also selects whole on one click.
 import type { ReactNode } from "react";
 import { IconCheck, IconCopy, osLogo } from "../../components/Icons";
@@ -21,34 +21,49 @@ export interface CommandSpec {
   text: string;
 }
 
-const CLONE = "~/sitrep";
-
-/** Add a machine, step 1: the clone, its packages, and for Codex the reporter's build. */
-export const cloneCommand = (codex: boolean): string =>
-  `git clone https://github.com/IluvatarLabs/sitrep ${CLONE} && cd ${CLONE} && npm ci${codex ? " && npm run build -w codex-reporter" : ""}`;
-
-/** Add a machine, step 2 (and a refused secret's fix): the reporters' install, the admin secret read from stdin. */
-export const installCommand = (claude: boolean, codex: boolean, url: string): string =>
-  `npx tsx scripts/install.ts${claude ? " --claude" : ""}${codex ? " --codex" : ""} --url ${url} --token-stdin --apply`;
+/** The harnesses Add a machine installs, in its order; each name is the installer's flag (`--opencode`) and the harness's own (protocol ProviderName). */
+export const HARNESSES = ["claude", "codex", "opencode", "pi"] as const;
+export type Harness = (typeof HARNESSES)[number];
 
 /**
- * Update, in the clone: pull the new code and install its packages (building the Codex reporter where Codex runs), then run the
- * installer for each harness the machine reports. Codex's copies the new plugin into Codex's cache and trusts its hooks again;
- * Claude's writes Claude Code's telemetry settings, keeping the admin secret already on the machine (the installer says when
- * there is none, and doctor flags it; installCommand passes one with --token-stdin).
+ * Add a machine's one line: get.sh fetched from this server, which serves its own copy at /get.sh, so the line
+ * works before any public push, as Rancher's and Teleport's agent installs come from the server they join. It runs as Claude
+ * Code and Pi install themselves (`curl -fsSL <url> | sh`, arguments after `sh -s --`): it clones (or updates) ~/sitrep, builds,
+ * asks for the admin secret on the terminal, shows the installer's plan and applies it on y (scripts/get.sh).
  */
-function updateCommand(claude: boolean, codex: boolean): string {
-  const pull = `git pull && npm ci${codex ? " && npm run build -w codex-reporter" : ""}`;
-  if (!claude && !codex) return pull;
-  return `${pull} && npx tsx scripts/install.ts${claude ? " --claude" : ""}${codex ? " --codex" : ""} --apply`;
+export const getCommand = (harnesses: readonly Harness[], origin: string): string =>
+  `curl -fsSL ${origin}/get.sh | sh -s --${harnesses.map((h) => ` --${h}`).join("")} --url ${origin}`;
+
+/**
+ * Add a machine with Codex: its agent tools. Codex takes a plugin's MCP address as written, so the owner adds it:
+ * with "Require sign-in to view" off, Codex's own `codex mcp add`; with it on, or not yet known, the block for Codex's config,
+ * whose headers helper (kept by `install.ts --codex`) sends the admin secret, which `codex mcp add` cannot set (its HTTP flags
+ * are --url and --bearer-token-env-var, codex-rs/cli/src/mcp_cmd.rs:131-161).
+ */
+export function codexTools(origin: string, signInToView: boolean | null): Pick<CommandSpec, "note" | "text"> {
+  const url = `${origin}/api/fleet/mcp`;
+  if (signInToView === false) return { text: `codex mcp add sitrep --url ${url}` };
+  return { note: "add to ~/.codex/config.toml", text: `[mcp_servers.sitrep]\nurl = "${url}"\nhttp_headers_helper = "/bin/sh ~/.sitrep/codex-mcp-headers.sh"` };
 }
+
+/** A refused secret's fix, in the machine's clone: the installer again for the components installed there, each given the secret from stdin. */
+export const reinstallCommand = (url: string): string => `npx tsx scripts/install.ts --url ${url} --token-stdin --apply`;
+
+/**
+ * Update, in the machine's own clone: pull fast-forward only, install the packages and build every workspace,
+ * then the installer with no component named, which acts on the reporters installed here (the Claude plugin, codex-reporter,
+ * opencode-reporter, the Pi extension), so no list of the machine's harnesses is needed. No --url: the saved one is kept
+ * (install.ts), so an update copied through a tunnel cannot point reporters at localhost. The admin secret already on the
+ * machine is kept too (the installer says when there is none, and doctor flags it; reinstallCommand passes one).
+ */
+const UPDATE = "git pull --ff-only && npm ci && npm run build && npx tsx scripts/install.ts --apply";
 
 /** The fix commands for one machine, run in its clone (OPERATIONS Troubleshooting and Upgrade), for the harnesses it reports. */
 export function machineCommands(os: Os, claude: boolean, codex: boolean): CommandSpec[] {
   const mac = os === "macos";
   const rows: (CommandSpec | false)[] = [
     { key: "check", label: "Check", text: "npx tsx scripts/doctor.ts" },
-    { key: "update", label: "Update", text: updateCommand(claude, codex) },
+    { key: "update", label: "Update", text: UPDATE },
     // The installer's `claude plugin update` asks for a restart ("Restart to apply changes"), and Claude Code reads its telemetry
     // settings only when a session starts: each open session is quit and resumed, which keeps its conversation.
     claude && { key: "resume", label: "Then restart each open Claude Code session", note: "quit it, then resume it", text: "claude --resume" },
@@ -59,7 +74,8 @@ export function machineCommands(os: Os, claude: boolean, codex: boolean): Comman
       text: mac ? "launchctl kickstart -k gui/$(id -u)/dev.sitrep.codex-reporter" : "systemctl --user restart sitrep-codex-reporter",
     },
     codex && { key: "log", label: "codex-reporter log", text: mac ? "tail -n 50 ~/.sitrep/codex-reporter.log" : "journalctl --user -u sitrep-codex-reporter -e" },
-    { key: "uninstall", label: "Uninstall", text: `npx tsx scripts/uninstall.ts${claude ? " --claude" : ""}${codex ? " --codex" : ""} --apply` },
+    // With no component named, the uninstaller too acts on the reporters installed here.
+    { key: "uninstall", label: "Uninstall", text: "npx tsx scripts/uninstall.ts --apply" },
   ];
   return rows.filter((r): r is CommandSpec => r !== false);
 }

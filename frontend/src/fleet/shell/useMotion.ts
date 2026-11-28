@@ -25,19 +25,33 @@ export function setMotion(choice: MotionChoice): void {
   document.documentElement.setAttribute("data-motion", choice);
 }
 
-/** Starts the pulses among `list` at the document timeline's zero: with one duration, they are then in phase. */
+/** Starts the pulses among `list` not yet there at the document timeline's zero: with one duration, they are then in phase. */
 function align(list: Animation[]): void {
-  for (const a of list) if (a instanceof CSSAnimation && a.animationName === "ui-pulse") a.startTime = 0;
+  for (const a of list) if (a instanceof CSSAnimation && a.animationName === "ui-pulse" && a.startTime !== 0) a.startTime = 0;
 }
 
-/** Puts each pulse in phase with the rest as it starts (Web Animations' shared timeline). */
+/**
+ * Puts each pulse in phase with the rest as it starts (Web Animations' shared timeline), once per frame for all that started in
+ * it: each `getAnimations()` call gathers and sorts every animation on the page (Chromium `element.cc` GetAnimationsInternal),
+ * so one call per pulse cost about 800 ms when 500 started together. A frame's callbacks run after its animation events and
+ * before it paints (HTML's update-the-rendering steps; Chromium `page_animator.cc`), so the pulses are aligned before the same
+ * paint as when each was aligned in its own event.
+ */
 export function useMotion(): void {
   useEffect(() => {
     align(document.getAnimations());
+    let frame = 0;
     const onStart = (e: AnimationEvent) => {
-      if (e.animationName === "ui-pulse" && e.target instanceof Element) align(e.target.getAnimations());
+      if (e.animationName !== "ui-pulse" || frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        align(document.getAnimations());
+      });
     };
     document.addEventListener("animationstart", onStart);
-    return () => document.removeEventListener("animationstart", onStart);
+    return () => {
+      document.removeEventListener("animationstart", onStart);
+      cancelAnimationFrame(frame);
+    };
   }, []);
 }

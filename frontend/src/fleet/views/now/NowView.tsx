@@ -5,6 +5,7 @@
 // sessions come through the filter field (whose `m:` is the machine selected); Needs you and Problems take every one of them,
 // background ones included.
 import { useMemo } from "react";
+import { machineCostToday } from "../../../../../server/src/fleet/protocol";
 import { ADD_MACHINE_HASH } from "../../../route";
 import { machineLabels } from "../../groups";
 import { splitDetached } from "../../logic";
@@ -49,8 +50,7 @@ export function NowView({ fleet, sessions, now, prefs, onScope, query, onQuery, 
   const { all, labels } = useLiveSessions(fleet);
   const inViewIds = new Set(sessions.map((s) => s.id));
   const { layout, sort, groupBy, background, attentionOpen } = prefs.prefs;
-  const spend = new Map((fleet.kpis?.costTodayByMachine ?? []).map((m) => [m.machineId, m.unpriced ? null : m.costUsd]));
-  const spendOf = (id: string) => (fleet.kpis ? (spend.has(id) ? (spend.get(id) ?? null) : 0) : null);
+  const spendOf = (id: string) => machineCostToday(fleet.kpis, id);
   const shape = shapeFleet(sessions, now, { sort, groupBy, background }, labels);
   // Each chip counts its state among what the rest of the field lets through, so pressing one never zeroes the others.
   const counts = stateCounts(applyFilter(all, withoutState(query)), now, background);

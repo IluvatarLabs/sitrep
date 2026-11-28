@@ -15,6 +15,7 @@ import { ingestReport, ingestRequests, type IngestResult } from './ingest.js';
 import type { ApiRequest } from './telemetry.js';
 import { machineNote, machineState, machineViews } from './machines.js';
 import type { Pricing } from './pricing.js';
+import type { PushSender } from './push.js';
 import { ActivityStore } from './activity.js';
 import { RespondStore } from './respond.js';
 import { BUILT_IN, patched, settingsFromEnv, storedPatch, type SettingsChange, type SettingsPatch } from './settings.js';
@@ -116,6 +117,8 @@ export class Fleet {
   private readonly runs = new Map<string, CallRun>();
   /** Each model's rates as this start prices it, by model, kept in settings (PRICES_KEY) for the next start to compare. */
   private readonly rates: Map<string, string>;
+  /** Notices to the owner's devices when a session starts needing them (push.ts); the routes make it (routes.ts). */
+  push: PushSender | null = null;
 
   constructor(
     readonly db: FleetDb,
@@ -135,10 +138,13 @@ export class Fleet {
     this.rates = this.restartMovedPrices();
   }
 
-  /** A model's rates as the price table gives them now, compared as text; `null` for a model it does not price. */
+  /**
+   * A model's rates as the price table gives them now, compared as text; `null` for a model it does not price. Its service tiers'
+   * sets are appended only when it has them, so a model without them keeps the text stored before they were priced.
+   */
   private rateOf(model: string): string {
     const row = this.pricing.rowFor(model);
-    return JSON.stringify(row ? [row.std, row.long ?? null] : null);
+    return JSON.stringify(row ? [row.std, row.long ?? null, ...(row.tiers ? [row.tiers] : [])] : null);
   }
 
   /**
@@ -386,12 +392,16 @@ export class Fleet {
     this.pending.set(id, timer);
   }
 
-  /** The throttled broadcast, for a session still live and on the wall. */
+  /**
+   * The throttled broadcast, for a session still live and on the wall. The same view tells the notices whether the session has
+   * started needing its owner (push.ts), so every change that reaches a page reaches them.
+   */
   private broadcastSession(id: string): void {
     this.pending.delete(id);
     const view = this.view(id);
     if (!this.live.has(id) || !view || this.unused(this.db.getSession(id))) return;
     this.hub.broadcast('session', view);
+    this.push?.saw(view);
   }
 
   // ---- reads ------------------------------------------------------------------------------------
@@ -821,10 +831,11 @@ export class Fleet {
     return file;
   }
 
-  /** What the server holds for a session leaving the live set: in memory, and its claim. */
+  /** What the server holds for a session leaving the live set: in memory, its claim, and what its notices last saw of it. */
   private forget(id: string): void {
     this.activity.dropSession(id);
     this.respond.dropSession(id);
+    this.push?.forget(id);
     this.db.setClaim(id, null);
     clearTimeout(this.pending.get(id));
     this.pending.delete(id);

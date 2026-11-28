@@ -22,7 +22,7 @@ import { useRespond } from "../../useRespond";
 import { failure, getJson } from "../settings/api";
 import type { ViewProps } from "../types";
 import { AddMachine } from "./AddMachine";
-import { Command, installCommand, machineCommands, OS_NAME, osOf } from "./commands";
+import { Command, machineCommands, OS_NAME, osOf, reinstallCommand } from "./commands";
 import "./machines.css";
 
 /** A machine's reporting states (idle is called Quiet, so idle is only a session's state), each with the one line its hover says. */
@@ -460,7 +460,7 @@ export function MachinesView({ fleet, now, refusals, scope = null }: ViewProps) 
         <section className="mc-sec">
           <Refused title="refused, no machine" rows={unattributed} now={now} />
           {unattributed.some((r) => r.status === 401) ? (
-            <Command label="Install again with the admin secret" text={installCommand(true, true, window.location.origin)} />
+            <Command label="Install again with the admin secret" note="paste the admin secret, then Ctrl-D" text={reinstallCommand(window.location.origin)} />
           ) : null}
         </section>
       ) : null}

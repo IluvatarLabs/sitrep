@@ -25,6 +25,13 @@ export interface HttpResult {
   text: string;
 }
 
+/**
+ * How a call reaches the server, fetch-shaped: the global `fetch` unless one is passed. pi-reporter passes its own on `node:http`,
+ * since inside Pi the global `fetch` goes through Pi's proxy dispatcher; the Claude mod's Transport takes Claude
+ * Code's `$.http.fetch` the same way (mod/claude-reporter/hooks/register.ts).
+ */
+export type Post = (url: string, init: { method: string; headers: Record<string, string>; body: string | undefined; signal: AbortSignal }) => Promise<{ status: number; ok: boolean; text(): Promise<string> }>;
+
 /** The server URL without its trailing slashes, so a path can follow it. A loop, as `/\/+$/` backtracks on a long run. */
 function baseOf(url: string): string {
   let end = url.length;
@@ -33,12 +40,12 @@ function baseOf(url: string): string {
 }
 
 /**
- * One call to the server with the admin secret; null when it could not be made (offline, timed out), and `failed` is told why.
- * `body` goes as JSON, and a call without one (a held answer's GET) sends none: `JSON.stringify(undefined)` is undefined.
+ * One call to the server with the admin secret, through `post`; null when it could not be made (offline, timed out), and `failed`
+ * is told why. `body` goes as JSON, and a call without one (a held answer's GET) sends none: `JSON.stringify(undefined)` is undefined.
  */
-export async function serverCall(serverUrl: string, token: string, method: string, pathName: string, body: unknown, timeoutMs: number, failed?: (why: string) => void): Promise<HttpResult | null> {
+export async function serverCall(serverUrl: string, token: string, method: string, pathName: string, body: unknown, timeoutMs: number, failed?: (why: string) => void, post: Post = fetch): Promise<HttpResult | null> {
   try {
-    const res = await fetch(baseOf(serverUrl) + pathName, {
+    const res = await post(baseOf(serverUrl) + pathName, {
       method,
       headers: { 'Content-Type': 'application/json', ...(token ? { [TOKEN_HEADER]: token } : {}) },
       body: JSON.stringify(body),
@@ -128,6 +135,8 @@ export class Transport {
     private readonly name: string,
     /** The session these reports are for, as the failure lines name it. */
     private readonly session: string,
+    /** How reports reach the server (Post); absent, the global `fetch` at each post, as serverCall's own default. */
+    private readonly post?: Post,
   ) {}
 
   /** Adds events behind those queued, keeping the newest 500. */
@@ -212,7 +221,7 @@ export class Transport {
     this.flying = rows.length;
     let why = '';
     try {
-      const res = await serverCall(this.serverUrl, this.token, 'POST', '/api/fleet/report', report, REPORT_TIMEOUT_MS, (w) => (why = w));
+      const res = await serverCall(this.serverUrl, this.token, 'POST', '/api/fleet/report', report, REPORT_TIMEOUT_MS, (w) => (why = w), this.post);
       if (res?.ok) return this.taken(res.text, batch, gap, rows, now);
       if (res && NEVER_TAKEN.has(res.status)) return this.dropped(res, batch, rows, now);
       if (res?.status === 401) return this.refusedToken(now);
@@ -293,10 +302,13 @@ export class Transport {
     return 'rejected';
   }
 
-  /** 401: the admin secret is wrong or missing. Logged once; the next try is a minute later. */
+  /**
+   * 401: the admin secret is wrong or missing, named by its key (pi-reporter's own env file; every other reporter reads
+   * codex-reporter's config.ts). Logged once; the next try is a minute later.
+   */
   private refusedToken(now: number): Sent {
     this.answered(now);
-    if (!this.refused) this.log(`${this.name}: the server refused this reporter (401): check CODEX_REPORTER_TOKEN`);
+    if (!this.refused) this.log(`${this.name}: the server refused this reporter (401): check ${this.name === 'pi-reporter' ? 'PI' : 'CODEX'}_REPORTER_TOKEN`);
     this.refused = true;
     this.lastSentAt = now;
     this.nextAttemptAt = now + AFTER_REFUSAL_MS;

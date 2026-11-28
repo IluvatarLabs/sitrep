@@ -46,15 +46,18 @@ const whole = (v: unknown): number | null => (typeof v === 'number' && Number.is
 /** A loop's context fill, in the columns the session and agent tables share. */
 const contextColumns = (c: ContextFill) => ({ context_tokens: c.tokens, context_window: c.window, context_percent: c.percent });
 
+/** The harnesses whose reporters read a session's start from the harness's own record: Hermes's store, OpenCode's session, Pi's session header. */
+const RECORDS_START: readonly string[] = ['hermes', 'opencode', 'pi'];
+
 /**
- * When the session started. A Hermes session's reported start is always believed: its reporter reads it from Hermes's own store.
- * Any other is fixed once stored, and on its first report the reporter's time is believed when it is near the moment the server
- * first heard of the session; otherwise, since Codex's daemon can give every session under it one host-wide value, the session
- * started when the server first heard of it.
+ * When the session started. A Hermes, OpenCode or Pi session's reported start is always believed: its reporter reads it from the
+ * harness's own record (RECORDS_START). Any other is fixed once stored, and on its first report the reporter's time is believed
+ * when it is near the moment the server first heard of the session; otherwise, since Codex's daemon can give every session under
+ * it one host-wide value, the session started when the server first heard of it.
  */
 function startedAt(r: Report, prev: SessionRow | undefined, serverTime: number): number {
   const reported = r.session.startedAt;
-  if (r.provider === 'hermes') return reported;
+  if (RECORDS_START.includes(r.provider)) return reported;
   if (prev) return prev.started_at;
   return Math.abs(reported - serverTime) <= START_TOLERANCE_MS ? reported : serverTime;
 }
@@ -302,15 +305,26 @@ function storeSample(f: FleetDb, row: ReportedSession, serverTime: number, ended
 }
 
 /**
+ * Whether `usage`, a report's, is the first of its session priced by service tier (ModelUsage.serviceTier): it carries one, and
+ * the stored usage is not empty and carries none. The same tokens priced on a new basis are not spend, as a change of prices is
+ * none (Fleet.restartMovedPrices); stored usage that is empty or unknown counted nothing that could be priced anew.
+ */
+function firstTiered(prev: SessionRow, usage: readonly ModelUsage[]): boolean {
+  if (!usage.some((u) => u.serviceTier !== undefined)) return false;
+  const stored = fromJson<ModelUsage[]>(prev.usage_json);
+  return stored !== null && stored.length > 0 && stored.every((u) => u.serviceTier === undefined);
+}
+
+/**
  * Books what this report spent: the session's cost, as its card shows it, less the highest figure already counted, on the
  * server's day, in the transaction that stores the session, so a restart or a kill can neither lose it nor count it twice. A
- * session's first figure only sets that mark: a resumed session's first figure is its whole life, not today's spend. A
- * figure at or below the mark books nothing. Only a report that carries usage, from a provider other than TELEMETRY_PROVIDER,
- * comes here. Returns the USD booked.
+ * session's first figure only sets that mark: a resumed session's first figure is its whole life, not today's spend; so does its
+ * first report priced by service tier (firstTiered). A figure at or below the mark books nothing. Only a report that carries
+ * usage (`usage`), from a provider other than TELEMETRY_PROVIDER, comes here. Returns the USD booked.
  */
-function recordSpend(f: FleetDb, pricing: Pricing | undefined, row: ReportedSession, prev: SessionRow | undefined, machineId: string, serverTime: number): number {
+function recordSpend(f: FleetDb, pricing: Pricing | undefined, row: ReportedSession, prev: SessionRow | undefined, usage: readonly ModelUsage[], machineId: string, serverTime: number): number {
   const { usd: cost, partial } = costParts(pricing, row);
-  if (!prev) {
+  if (!prev || firstTiered(prev, usage)) {
     f.setSpendCounted(row.id, cost);
     return 0;
   }
@@ -351,7 +365,7 @@ export function ingestReport(f: FleetDb, report: Report, serverTime: number, own
     // moves no mark and takes no sample; the sweep carries the last sample on (Fleet.carrySample).
     if (fromTelemetry) {
       if (row.usage_json !== null) storeSample(f, row, serverTime, ended, 0);
-    } else if (report.session.usageByModel !== undefined) storeSample(f, row, serverTime, ended, recordSpend(f, pricing, row, prev, report.machine.id, serverTime));
+    } else if (report.session.usageByModel !== undefined) storeSample(f, row, serverTime, ended, recordSpend(f, pricing, row, prev, report.session.usageByModel, report.machine.id, serverTime));
     return {
       sessionId: sid,
       created: prev === undefined,

@@ -17,7 +17,7 @@ import { AnswerDrawer } from "./components/Respond";
 import { SignInScreen } from "./components/SignIn";
 import { sharedNames } from "./groups";
 import { ORCHESTRATOR_ROW, sortSessions, splitDetached, type SortKey } from "./logic";
-import { Bar, lostWords } from "./shell/Bar";
+import { Bar, LostStrip } from "./shell/Bar";
 import { applyFilter, hasScope, scopeIn, scopeTerm, withoutScope, withScope } from "./shell/filter";
 import { InspectorProvider, useInspector } from "./shell/inspector";
 import { InspectorPane } from "./shell/InspectorPane";
@@ -28,7 +28,6 @@ import { needsYou } from "./states";
 import { readJson, writeJson } from "./storage";
 import type { FleetState } from "./store";
 import { APP_NAME, type ActivityView, type MachineView, type SessionView } from "./types";
-import { Station } from "./ui/Station";
 import { isUrgentChange, readRedraw, writeRedraw } from "./updateInterval";
 import { useFleet } from "./useFleet";
 import { useFleetPrefs, type FleetPrefs, type FleetPrefsApi } from "./useGroupPrefs";
@@ -37,7 +36,7 @@ import { useHotkeys } from "./useHotkeys";
 import { useNow } from "./useNow";
 import { usePanes, type Pane, type Panes } from "./usePanes";
 import { useResizable } from "./useResizable";
-import { RespondProvider, useRespond } from "./useRespond";
+import { RespondProvider, useLastSeen, useRespond } from "./useRespond";
 import { useTheme } from "./useTheme";
 import { byWait } from "./waiting";
 import { DisplayView } from "./views/display";
@@ -185,29 +184,12 @@ function sidebarMachines(live: readonly SessionView[], rows: readonly MachineVie
 function AnswerHost({ sessions, now, feedOn, waits }: { sessions: Record<string, SessionView>; now: number; feedOn: boolean; waits: readonly string[] }) {
   const ctx = useRespond();
   const openFor = ctx?.openFor ?? null;
-  const live = openFor !== null && Object.hasOwn(sessions, openFor) ? sessions[openFor] : undefined;
-  // The session as the drawer last drew it, kept while rendering (React's pattern for state that follows a prop).
-  const [last, setLast] = useState<SessionView | null>(null);
-  if (live && live !== last) setLast(live);
-  const s = live ?? (last?.id === openFor ? last : undefined);
+  const { s, live } = useLastSeen(sessions, openFor);
   // Opened on a session this page never held: no drawer was drawn, so no dialog closes it.
   useEffect(() => {
     if (openFor !== null && !s) ctx?.close();
   }, [ctx, openFor, s]);
   return s ? <AnswerDrawer s={s} now={now} serverFeedOn={feedOn} leaving={!live} waits={waits} /> : null;
-}
-
-/** The strip while the stream is lost, in the notice's words (shell/Bar lostWords): `loaded` once a first snapshot came. */
-function LostStrip({ loaded }: { loaded: boolean }) {
-  const { head, rest } = lostWords(loaded);
-  return (
-    <div className="shell-strip">
-      <Station kind="failed" />
-      <span className="shell-strip-text">
-        <b>{head}</b> {rest}
-      </span>
-    </div>
-  );
 }
 
 // ---- the frame -------------------------------------------------------------------------------------------------------------
@@ -321,14 +303,14 @@ function Frame({ fleet, liveSession, needYou, waits, every, onEvery, notify, pan
   // The open session's events, read once for its page and the inspector alike, so the two never disagree.
   const sessionEvents = useSessionEvents(selSession?.id ?? null, fleet.events);
   // A session's page whose session is not live (it ended while the page showed it, or the address is an old link) opens as
-  // History's stored, read-only page for it, at the row the address names; History says so when the server does not know it.
-  // One deleted, or an address naming none it can read: say so and go back.
+  // History's stored, read-only page for it, at the row the address names and with the agent it names picked; History says so
+  // when the server does not know it. One deleted, or an address naming none it can read: say so and go back.
   useEffect(() => {
     if (route !== "session" || !ready || selSession) return;
     const gone = selId !== null && Object.hasOwn(fleet.gone, selId) ? fleet.gone[selId] : undefined;
     if (selId !== null && gone !== "deleted") {
       switched.current = true;
-      replaceHash(storedHash(selId, stepIn(hash)));
+      replaceHash(storedHash(selId, stepIn(hash), agentIn(hash)));
       return;
     }
     setNotice(gone === "deleted" ? "The session was deleted" : "Not live; ended sessions are in History");

@@ -7,7 +7,7 @@
 
 <h1 align="center">SITREP</h1>
 
-<p align="center"><b>See, answer and trace your Claude Code and Codex sessions, on every machine, in one live view.</b></p>
+<p align="center"><b>See, answer and trace your coding agents' sessions, on every machine, in one live view.</b></p>
 
 <p align="center">
   <a href="#try-it-in-two-minutes">Try it</a> ·
@@ -71,33 +71,31 @@ sign-in (answering, feedback, claims, closing an issue, the export) is not offer
 On a machine that stays on:
 
 ```sh
-git clone https://github.com/IluvatarLabs/sitrep ~/sitrep && cd ~/sitrep
-npm ci && npm run build
-npx tsx scripts/install.ts --server --bind 0.0.0.0            # dry run: prints every file and command
-npx tsx scripts/install.ts --server --bind 0.0.0.0 --apply
+curl -fsSL https://raw.githubusercontent.com/IluvatarLabs/sitrep/main/scripts/get.sh | sh -s -- --server --bind 0.0.0.0
 ```
 
-It runs as a user service and writes an admin secret to `~/.sitrep/server.env`. Open `http://<server IP>:7487`. Use the
-IP address: a host name has to be listed in `SITREP_ALLOWED_HOSTS` first
-([Deploy the server](docs/OPERATIONS.md#deploy-the-server), step 6).
+It checks for git and Node, clones SITREP to `~/sitrep` and builds it, shows the installer's plan (every file it writes
+and every command it runs), and applies it when you type `y`. The installer writes an admin secret to
+`~/.sitrep/server.env` and starts the server as a user service. Open `http://<server IP>:7487`. Use the IP address: a
+host name has to be listed in `SITREP_ALLOWED_HOSTS` first ([Deploy the server](docs/OPERATIONS.md#deploy-the-server),
+step 6).
 
 ### Add a machine
 
-On each machine that runs sessions. Machines → Add a machine in the dashboard gives these commands with your server's
-address filled in:
+On each machine that runs sessions:
 
 ```sh
-git clone https://github.com/IluvatarLabs/sitrep ~/sitrep && cd ~/sitrep && npm ci
-npm run build -w codex-reporter                               # only where Codex runs
-npx tsx scripts/install.ts --claude --codex --url http://<server IP>:7487 --token-stdin --apply
+curl -fsSL https://raw.githubusercontent.com/IluvatarLabs/sitrep/main/scripts/get.sh | sh -s -- --claude --codex --url http://<server IP>:7487
 ```
 
-Paste the admin secret, then Ctrl-D. Leave out `--claude` or `--codex` where that tool is not installed.
+Name the harnesses the machine has: `--claude`, `--codex`, `--opencode`, `--pi`. The line asks for the admin secret
+(not shown as you type; Settings → About shows how to read it), shows its plan, and applies it on `y`. In the dashboard,
+Machines → Add a machine gives this line with your server's address filled in.
 [Add a machine](docs/OPERATIONS.md#add-a-machine) has the form that pipes the secret from the server.
 
-`npx tsx scripts/doctor.ts` checks a machine and prints the fix for anything wrong.
-`npx tsx scripts/uninstall.ts --claude --codex --server` lists what it would remove, and `--apply` removes it
-([Uninstall](docs/OPERATIONS.md#uninstall)). Your own hooks are never touched.
+Run the same line again to update. `cd ~/sitrep && npx tsx scripts/doctor.ts` checks a machine and prints the fix for
+anything wrong. The line with `--uninstall` before the harnesses (`… | sh -s -- --uninstall --claude --codex`) removes
+them, after the same plan and `y` ([Uninstall](docs/OPERATIONS.md#uninstall)). Your own hooks are never touched.
 
 ## What it looks like
 
@@ -115,8 +113,12 @@ Paste the admin secret, then Ctrl-D. Leave out `--claude` or `--codex` where tha
   [What a state means](docs/HOW-IT-WORKS.md#a-session)
 - **Answering:** permissions, questions and plans, plus a message, `/compact` or `/clear`.
   [How answering works](docs/HOW-IT-WORKS.md#answering)
-- **Cost and limits:** estimated spend by session, model and machine, and each provider's plan window before it runs
-  out. [Usage and cost](docs/HOW-IT-WORKS.md#usage-and-cost)
+- **From your phone:** a notification when a session starts needing you; tap it to see the question, permission or plan
+  and answer it. The phone page installs on the home screen and is reached over your own private network with HTTPS.
+  [From a phone](docs/OPERATIONS.md#from-a-phone)
+- **Cost and limits:** estimated spend by session, model and machine, each Codex request at the tier it ran in (fast,
+  flex or ultrafast), and each provider's plan window before it runs out.
+  [Usage and cost](docs/HOW-IT-WORKS.md#usage-and-cost)
 - **History:** ended sessions by day or a range of days, with model, duration, cost and how they ended; grouped by
   model, harness version, project, machine or your own feedback; two or more side by side; searched; exported as JSONL.
   [History](docs/TUTORIAL.md#history)
@@ -128,26 +130,34 @@ Paste the admin secret, then Ctrl-D. Leave out `--claude` or `--codex` where tha
   one call. [Issues](docs/TUTORIAL.md#issues)
 - **A wall view** for a screen left on, and browser notifications when a session needs you, is stuck or fails, or a plan
   window reaches 90 %. [Filter and keys](docs/TUTORIAL.md#filter-and-keys)
-- **Claude Code, Codex and Hermes Agent.** Hermes sessions are shown, not answered. A value a harness does not report shows as
-  "—", never as a guess, and every cost is marked "est.". [The pieces](docs/HOW-IT-WORKS.md#the-pieces)
+- **Tools for your agents:** two read-only MCP tools, `fleet_status` and `session_detail`, so an agent in Claude Code or
+  Codex reads the board. [Agent tools](docs/OPERATIONS.md#agent-tools)
+- **Claude Code, Codex, OpenCode, Hermes Agent and Pi.** OpenCode sessions are answered for their permissions and
+  questions; Hermes and Pi sessions are shown, not answered. A value a harness does not report shows as "—", never as a
+  guess, and every cost is marked "est.". [The pieces](docs/HOW-IT-WORKS.md#the-pieces)
 
 ## What you need
 
-- macOS or Linux, with git. It has not been run on Windows.
+- macOS or Linux, with git. On Windows, run SITREP inside WSL ([Operations, WSL](docs/OPERATIONS.md#wsl)); native
+  Windows is not supported yet.
 - Node 24 on the server; Node 22.15 or later on every other machine (`npm ci` warns there that the repository asks for
   24, and installs anyway).
 - Claude Code 2.1.287 or later.
-- Codex 0.162 or later, the oldest version it has been run with. Answering Codex sessions also needs Codex's managed
-  daemon on that machine.
+- Codex 0.162 or later. Answering Codex sessions also needs Codex's managed daemon on that machine.
+- OpenCode 2.4.1 or later (sessions of its background service).
+- Pi 1.6.1 or later.
 - Docker, for Hermes: its reporter is a sidecar container.
-- A desktop browser. The dashboard is laid out for a window 1,440 px wide or more and has no phone layout.
+- A desktop browser for the dashboard, which is laid out for a window 1,440 px wide or more. A phone has a page of its
+  own, which needs HTTPS ([From a phone](docs/OPERATIONS.md#from-a-phone)).
 
 ## Docs
 
 - [Tour](docs/TUTORIAL.md): every view, most with a screenshot.
 - [How it works](docs/HOW-IT-WORKS.md): the pieces, what a session's state means, answering, cost, what is stored.
-- [Operations](docs/OPERATIONS.md): deploying, settings, security, backup, upgrades, troubleshooting.
+- [Operations](docs/OPERATIONS.md): deploying, the phone, agent tools, settings, security, backup, upgrades,
+  troubleshooting.
 - [Hermes](hermes-reporter/README.md): the sidecar.
+- [Pi](docs/OPERATIONS.md#pi): the extension.
 
 ## License
 

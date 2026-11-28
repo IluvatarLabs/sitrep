@@ -115,8 +115,11 @@ export interface Receipt {
 /** The mark beside a receipt's sentence, by its tone. */
 export const RECEIPT_ICON: Record<Receipt["tone"], ReactNode> = { wait: ICONS.wait, bad: ICONS.x, info: ICONS.info };
 
-/** The receipt for every frame but the form. Null when the frame lacks what it needs. */
-export function receiptOf(frame: Exclude<Frame, "form" | "hidden">, x: { detail: AskDetail; s: SessionView; now: number; app: string; agent: string }): Receipt | null {
+/**
+ * The receipt for every frame but the form. Null when the frame lacks what it needs. `noMessageBox`: the view offers no message
+ * box under it (the answer panel's rule, Respond AnswerBody), so the receipt points to the session's own app instead.
+ */
+export function receiptOf(frame: Exclude<Frame, "form" | "hidden">, x: { detail: AskDetail; s: SessionView; now: number; app: string; agent: string; noMessageBox?: boolean }): Receipt | null {
   const { detail, s, now } = x;
   const { delivery, closed } = detail;
   const quoted = delivery ? deliverySummary(detail, delivery, s.provider) : "";
@@ -187,11 +190,16 @@ export function receiptOf(frame: Exclude<Frame, "form" | "hidden">, x: { detail:
     }
     case "closed":
       if (!closed) return null;
+      // Closed by the harness's own denial of another request of its step that was denied from here (protocol AskClose.answer;
+      // OpenCode since 2.3.1): what the owner chose happened, so nothing more goes.
+      if (closed.outcome === "closed" && closed.answer === "denied") {
+        return { ...plain, tone: "info", title: `Denied with another request at ${clockOf(closed.at)}.`, detail: `${x.agent} denied it together with the request from the same step that was denied from here.`, foot: "Nothing more was sent." };
+      }
       return {
         ...plain,
         tone: "bad",
         title: `This ${what} was closed in the session before you answered.`,
-        detail: `It was closed without an answer at ${clockOf(closed.at)}, so ${x.agent} stopped waiting. Nothing was sent. Send a message below to pick it up again.`,
+        detail: `It was closed without an answer at ${clockOf(closed.at)}, so ${x.agent} stopped waiting. Nothing was sent. ${x.noMessageBox ? `Type a message in ${x.app} to pick it up again.` : "Send a message below to pick it up again."}`,
         foot: "The session now waits for a new message.",
       };
   }

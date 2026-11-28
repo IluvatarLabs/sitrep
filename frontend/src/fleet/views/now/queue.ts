@@ -1,26 +1,14 @@
 // What Now and the wall view read off the sessions in view: the needs-you queue, the problems and their words. Pure.
+import { agentLabel, agentNameOf, loopName, problemItems, type Problem } from "../../../../../server/src/fleet/protocol";
 import { hashFor } from "../../../route";
 import { needsYou, openAsk, stateLine, stateOf, type State } from "../../states";
 import { byWait, isQuestionTool, toolOfNote } from "../../waiting";
-import type { AgentView, AskKind, AskSummary, CollisionView, SessionView } from "../../types";
+import type { AskKind, AskSummary, SessionView } from "../../types";
 import { dotsText } from "../../ui/Dots";
 import { agentWords } from "../map/words";
 
-/** An agent's name in rows: its task, else the name its harness gave it, else its type. */
-export const agentLabel = (a: Pick<AgentView, "description" | "name" | "type">): string => a.description.trim() || a.name?.trim() || a.type;
-
-/** The name of one of a session's agents in rows (agentLabel), "agent" when the session does not list it; null for the main loop. */
-export function agentNameOf(s: Pick<SessionView, "agents">, agentId: string | null | undefined): string | null {
-  if (!agentId) return null;
-  const a = s.agents.find((x) => x.id === agentId);
-  return a ? agentLabel(a) : "agent";
-}
-
-/** The loop that asks or acts: the session's name for its main loop, "session › agent" for one of its agents. */
-export function loopName(s: Pick<SessionView, "name" | "agents">, agentId: string | null | undefined): string {
-  const agent = agentNameOf(s, agentId);
-  return agent === null ? s.name : `${s.name} › ${agent}`;
-}
+/** An agent's name in rows, the loop that asks or acts ("session › agent") and the problems in order: protocol.ts's. */
+export { agentLabel, agentNameOf, loopName, problemItems, type Problem };
 
 /** One thing that needs you: an open ask, or a session that needs you with none open. */
 export interface QueueItem {
@@ -84,45 +72,6 @@ export function queueItems(sessions: readonly SessionView[]): QueueItem[] {
     }
   }
   return out;
-}
-
-/**
- * One problem: a session failed or stuck, an agent stuck (the server derives it for a session or an agent, and both alert), or a
- * file two loops edited. Auto-compacts are never one: a long session compacts as it runs. A failed agent is not one: it has
- * ended, and its square and its own detail say it.
- */
-export type Problem =
-  | { key: string; type: "session"; s: SessionView }
-  | { key: string; type: "agent"; s: SessionView; a: AgentView }
-  | { key: string; type: "collision"; s: SessionView; c: CollisionView };
-
-/** A session's problem rank: failed, then stuck; null for none. */
-function rank(s: SessionView): number | null {
-  const state = stateOf(s);
-  if (state === "failed") return 0;
-  return state === "stuck" ? 1 : null;
-}
-
-/**
- * Failed sessions, then stuck sessions and stuck agents ("session › agent"), each by name; then shared files, one per file
- * and pair.
- */
-export function problemItems(sessions: readonly SessionView[]): Problem[] {
-  const troubled: { p: Problem; r: number; name: string }[] = [];
-  for (const s of sessions) {
-    const r = rank(s);
-    if (r !== null) troubled.push({ p: { key: `s:${s.id}`, type: "session", s }, r, name: s.name });
-    for (const a of s.agents) if (a.stuck) troubled.push({ p: { key: `a:${s.id}:${a.id}`, type: "agent", s, a }, r: 1, name: loopName(s, a.id) });
-  }
-  troubled.sort((x, y) => x.r - y.r || x.name.localeCompare(y.name));
-  const files = new Map<string, Problem>();
-  for (const s of sessions) {
-    for (const c of s.collisions) {
-      const key = `c:${c.path}\u0000${[s.id, c.sessionId].sort().join("\u0000")}`;
-      if (!files.has(key)) files.set(key, { key, type: "collision", s, c });
-    }
-  }
-  return [...troubled.map((t) => t.p), ...files.values()];
 }
 
 /** The worst of the problems, for a heading's mark: a failed session, else anything stuck; a shared file alone has no state. */

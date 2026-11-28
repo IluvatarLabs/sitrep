@@ -1,8 +1,8 @@
 // The answer panel's forms: a question as tabs like the native client's own, a plan with three ways to approve it or a way
 // to send it back, and a tool's Allow once or Deny. What a form offers and says comes from the ask's own flags (`allowsText`,
-// `tool.cut`, `tool.denyReason`) and the session's `respond.accepts`; the provider only tells a Codex turn grant from a tool
-// that happens to share its name (respond.ts grantsForTurn). Every text from a session is drawn as text nodes; the plan's
-// markdown goes through the shared renderer. Styles: shell/answer.css.
+// `tool.cut`, `tool.denyReason`, `tool.denyStopsTurn`, `tool.denyWholeStep`) and the session's `respond.accepts`; the provider
+// only tells a Codex turn grant from a tool that happens to share its name (respond.ts grantsForTurn). Every text from a
+// session is drawn as text nodes; the plan's markdown goes through the shared renderer. Styles: shell/answer.css.
 import { useId, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
 import { isKnownProvider, PLAN_MODES } from "../../../../server/src/fleet/protocol";
 import { cleanLabel, countWord, grantsForTurn, pickedLabels, PLAN_LABELS, TURN_GRANT } from "../respond";
@@ -358,6 +358,16 @@ function otherFields(input: Record<string, unknown>, shown: ReadonlySet<string>)
  */
 const DENY_ONLY = "This request can only be allowed in the terminal. You can still deny it from here.";
 
+/**
+ * What a Deny does, from the ask's own flags, never the provider: told no and going on, unless `denyStopsTurn`
+ * (a Deny without a reason ends the turn; OpenCode, `core/src/session/runner/step.ts:321-324`) and `denyWholeStep` (it also
+ * denies the step's other requests; OpenCode since 2.3.1, `core/src/permission.ts:345-366`) say otherwise.
+ */
+function denyWords(tool: AskDetail["ask"]["tool"], agent: string): string {
+  const stops = tool?.denyStopsTurn ? `Without a reason, ${agent} stops this turn; with one, it is told why and keeps going.` : `${agent} is told no and keeps going.`;
+  return tool?.denyWholeStep ? `${stops} ${agent} also denies the other requests it is waiting on from the same step.` : stops;
+}
+
 export function PermissionForm(props: { detail: AskDetail; provider: ProviderName; agent: string; allow: boolean; reason: string; onAllow: (allow: boolean) => void; onReason: (t: string) => void; onSubmit: (allow: boolean) => void; busy: boolean }) {
   const { agent, onAllow } = props;
   const radioName = `${useId()}-perm`;
@@ -421,7 +431,7 @@ export function PermissionForm(props: { detail: AskDetail; provider: ProviderNam
           <label className="answer-opt">
             <input type="radio" name={radioName} checked={!allowing} onChange={() => onAllow(false)} />
             <span className="answer-opt-label">Deny</span>
-            <span className="answer-opt-desc">{agent} is told no and keeps going.</span>
+            <span className="answer-opt-desc">{denyWords(tool, agent)}</span>
             {!allowing && tool?.denyReason && (
               <textarea className="answer-text" rows={2} placeholder={`Tell ${agent} why, or what to do instead (optional)`} aria-label={`Tell ${agent} why`} value={props.reason} onChange={(e) => props.onReason(e.target.value)} />
             )}

@@ -5,16 +5,18 @@
 // /respond and need a sign-in as Admin with that secret: a random id in an HttpOnly, SameSite=Strict cookie scoped to /api, kept
 // in SQLite only as the SHA-256 of the secret and the id together, so a sign-in outlives a restart but not a new secret. It lasts
 // 400 days unused and each use renews it. A browser change must carry `X-Sitrep-Respond: 1` and, if it names an Origin, come
-// from this server's own host; there is no CORS. The admin routes reuse the same guard and sign-in (adminRoutes.ts). The text of
-// an answer, a question or a plan is never logged or stored here.
+// from this server's own host; there is no CORS. The admin routes reuse the same guard and sign-in (adminRoutes.ts), and the
+// devices a sign-in turns notices on for belong to it (push.ts). The text of an answer, a question or a plan is never logged or
+// stored here.
 import { randomBytes } from 'node:crypto';
 import express, { Router, type Request, type RequestHandler, type Response } from 'express';
 import type { Fleet } from './fleet.js';
 import { ADMIN_OWNER, digest, matchesSecret, sourceAddress, type Identity, type Lockout } from './auth.js';
 import { logWords, shortDeliveryId, type AnswerError, type DeliveryTrail, type DropWhy } from './respond.js';
-import { ASK_CLOSE_OUTCOMES, DELIVERY_RESULTS, LIMITS, RESPOND_LIMITS, validateAsk, type Delivery, type DeliveryResult, type ReportReply, type RespondMe } from './protocol.js';
+import { ASK_CLOSE_OUTCOMES, DELIVERY_RESULTS, LIMITS, RESPOND_LIMITS, validateAsk, type Delivery, type DeliveryResult, type PushKeyReply, type ReportReply, type RespondMe } from './protocol.js';
 import type { SessionRow } from './db.js';
 import { providerOf } from './derive.js';
+import type { PushSender } from './push.js';
 import type { Logger } from '../logger.js';
 
 export interface RespondDeps {
@@ -31,6 +33,8 @@ export interface RespondDeps {
   lockout: Lockout;
   /** The owner's sign-ins. */
   signIns: SignIns;
+  /** The notices to the owner's devices, which the push routes subscribe and unsubscribe. */
+  push: PushSender;
   /** The server log, which is never handed an answer's text or a secret. */
   logger: Logger;
 }
@@ -39,8 +43,8 @@ export const RESPOND_COOKIE = 'sitrep_respond';
 /** The header every browser change must carry. */
 export const RESPOND_HEADER = 'X-Sitrep-Respond';
 const COOKIE_PATH = '/api';
-/** How long a sign-in lasts unused: the browsers' cap on a cookie's life (RFC 6265bis, 400 days). */
-const SIGN_IN_MAX_AGE_MS = 400 * 86_400_000;
+/** How long a sign-in lasts unused: the browsers' cap on a cookie's life (RFC 6265bis, 400 days). Its devices' notices end with it (push.ts). */
+export const SIGN_IN_MAX_AGE_MS = 400 * 86_400_000;
 const MAX_SIGN_INS = 200;
 /** The ask a reporter announces, holds for, and closes; the browser reads and answers it at the same path below /respond. */
 const ASK_PATH = '/sessions/:id/asks/:askId';
@@ -83,8 +87,8 @@ function holdSeconds(raw: unknown): number {
   return Math.max(1, Math.min(RESPOND_LIMITS.holdSeconds, asked));
 }
 
-/** Whether a request's Origin, when it sends one, is this server's own host; an Origin that does not parse is not. */
-function fromThisOrigin(req: Request): boolean {
+/** Whether a request's Origin, when it sends one, is this server's own host; an Origin that does not parse is not. The agent tools use it too (routes.ts). */
+export function fromThisOrigin(req: Request): boolean {
   const origin = req.get('origin');
   if (!origin) return true;
   try {
@@ -125,6 +129,8 @@ export interface SignIns {
   live(req: Request, res?: Response): boolean;
   /** The name the request's live sign-in was made under (`Admin` for one made before names were kept); null without a live sign-in. */
   name(req: Request): string | null;
+  /** The request's live sign-in as stored (its key), which a device's notices belong to; null without a live sign-in. */
+  key(req: Request): string | null;
   /** A new sign-in under `name`, its cookie set on the response; past MAX_SIGN_INS the least recently used one ends. */
   start(req: Request, res: Response, name: string): void;
   /** Ends the request's sign-in and clears its cookie; whether a sign-in ended. */
@@ -147,6 +153,11 @@ export function signIns(fleet: Fleet, token: string | null): SignIns {
     const row = fleet.db.signIn(key);
     return row ? { id, key, ...row } : null;
   };
+  /** The request's sign-in as stored while it is live: used within SIGN_IN_MAX_AGE_MS. */
+  const unexpired = (req: Request): ReturnType<typeof stored> => {
+    const signIn = stored(req);
+    return signIn && fleet.now() - signIn.last_used_at <= SIGN_IN_MAX_AGE_MS ? signIn : null;
+  };
   return {
     live(req, res) {
       const signIn = stored(req);
@@ -166,8 +177,11 @@ export function signIns(fleet: Fleet, token: string | null): SignIns {
       return true;
     },
     name(req) {
-      const signIn = stored(req);
-      return signIn && fleet.now() - signIn.last_used_at <= SIGN_IN_MAX_AGE_MS ? (signIn.name ?? ADMIN_OWNER) : null;
+      const signIn = unexpired(req);
+      return signIn ? (signIn.name ?? ADMIN_OWNER) : null;
+    },
+    key(req) {
+      return unexpired(req)?.key ?? null;
     },
     start(req, res, name) {
       const id = randomBytes(32).toString('hex');
@@ -429,6 +443,34 @@ export function mountRespondRoutes(router: Router, d: RespondDeps): BrowserAcces
     const ended = d.signIns.endAll(res);
     reopenStreams();
     logger.info(`sitrep: Admin signed out everywhere from ${fromAddress(req)} (${String(ended)} sign-ins ended)`);
+    res.json({ ok: true });
+  });
+
+  // Notices to this browser's device: the public key for anyone; a subscription stored under a live sign-in, or
+  // removed, answering on or off, as a notice is worth having where answering is off. The log names who and from where, never the
+  // endpoint.
+  browser.get('/push', (_req, res, next) => {
+    d.push
+      .publicKey()
+      .then((publicKey) => {
+        const reply: PushKeyReply = { publicKey };
+        res.json(reply);
+      })
+      .catch(next);
+  });
+
+  browser.post('/push', (req, res) => {
+    const signIn = d.signIns.key(req);
+    if (signIn === null) return refuse(req, res, 403, 'not signed in');
+    if (!d.push.subscribe(req.body, signIn)) return fail(res, 400, 'expected a push subscription');
+    logger.info(`sitrep: ${d.signIns.name(req) ?? ADMIN_OWNER} turned notifications on from ${fromAddress(req)}`);
+    res.json({ ok: true });
+  });
+
+  browser.delete('/push', (req, res) => {
+    if (d.signIns.key(req) === null) return refuse(req, res, 403, 'not signed in');
+    if (!d.push.unsubscribe(req.body)) return fail(res, 400, 'expected an endpoint');
+    logger.info(`sitrep: ${d.signIns.name(req) ?? ADMIN_OWNER} turned notifications off from ${fromAddress(req)}`);
     res.json({ ok: true });
   });
 

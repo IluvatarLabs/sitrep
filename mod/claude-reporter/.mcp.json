@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "sitrep": {
+      "type": "http",
+      "url": "${user_config.serverUrl}/api/fleet/mcp",
+      "headers": { "X-Sitrep-Token": "${user_config.token}" }
+    }
+  }
+}

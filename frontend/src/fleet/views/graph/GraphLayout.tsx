@@ -10,6 +10,9 @@
 // would otherwise lie outside the pane. Once the owner zooms or pans, the view is theirs: a pane change or an arrival keeps the
 // layout and the view as they are (a new node placed into the layout) until they press Fit, which lays the graph out afresh
 // for the pane and fleet as they are if the layout no longer holds, and fits. A new grouping, their own act, lays out afresh.
+// The layout runs in a worker (layout.worker.ts), so the page never freezes while it runs. A fleet too big for its sessions'
+// names is laid out without them (model.ts LEVELS): each comes at the zoom where it has room, or while its session is hovered,
+// focused or picked.
 import { select } from "d3-selection";
 import { zoom, zoomIdentity, zoomTransform, type D3ZoomEvent, type ZoomBehavior, type ZoomTransform } from "d3-zoom";
 import { useEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
@@ -22,8 +25,12 @@ import { useInspector } from "../../shell/inspector";
 import { stationColor } from "../../ui/Station";
 import { useRespond } from "../../useRespond";
 import type { GraphLayoutProps } from "./index";
-import { buildGraph, CLASH_D, formsOf, holds, labelOf, labelSize, layoutGraph, layoutKey, LOGO, MAX_K, MIN_K, PAD, sideBox, textW, TOP, type Form, type GraphNode, type Layout, type Mark, type Side } from "./model";
+import type { LayoutRequest } from "./layout.worker";
+import { buildGraph, CLASH_D, formsOf, holds, labelOf, labelSize, layoutKey, LOGO, MAX_K, MIN_K, PAD, sideBox, textW, TOP, type Form, type GraphNode, type Layout, type LayoutNode, type Mark, type Placed, type Side } from "./model";
 import "./graph.css";
+
+/** A layout request: the grouping and node set (layoutKey) it is for, what is posted of each node, and the pane. */
+type Ask = { group: GraphLayoutProps["group"]; key: string; nodes: LayoutNode[]; pane: { w: number; h: number } };
 
 const STEP_K = 1.25;
 /**
@@ -131,22 +138,69 @@ export function GraphLayout({ sessions, fleet, now, group, query, onScope }: Gra
   const svgRef = useRef<SVGSVGElement>(null);
   const zoomRef = useRef<ZoomBehavior<SVGSVGElement, unknown> | null>(null);
   const following = useRef(true);
-  const last = useRef<{ group: GraphLayoutProps["group"]; layout: Layout } | null>(null);
+  // The last layout the worker sent back, with the grouping and node set (layoutKey) it was made for: drawn, and built on.
+  const last = useRef<{ group: GraphLayoutProps["group"]; key: string; layout: Layout } | null>(null);
+  const [laid, setLaid] = useState(last.current);
   const fresh = useRef(false);
   const [view, setView] = useState<ZoomTransform>(zoomIdentity);
   const [size, setSize] = useState({ w: 0, h: 0 });
   // Bumped when Fit finds the layout no longer holds, to lay it out afresh.
   const [fits, setFits] = useState(0);
+  // The session nodes under the pointer and with keyboard focus, whose names are kept in view (below).
+  const [hovered, setHovered] = useState<string | null>(null);
+  const [focused, setFocused] = useState<string | null>(null);
   const ready = size.w > 0 && size.h > 0;
   const key = layoutKey(graph);
+  // One made for another grouping is never drawn, its hubs being other nodes: "Laying out…" until this grouping's comes.
+  const layout = laid?.group === group ? laid.layout : null;
   // Laid out again only when the node set or a label's room changes (layoutKey), the pane changes size or Fit asks; afresh for
-  // a new grouping, and while the view is the Graph's whenever layoutGraph finds the last layout no longer holds.
-  const layout = useMemo<Layout | null>(() => {
-    if (!ready) return null;
-    const out = layoutGraph(graph.nodes, size, last.current?.group === group ? last.current.layout : null, !following.current);
-    fresh.current = out.fresh;
-    last.current = { group, layout: out };
-    return out;
+  // a new grouping, and while the view is the Graph's whenever layoutGraph finds the last layout no longer holds. One worker
+  // lays out for the Graph's life, ended by unmounting, and is posted only the fields the layout reads, as Grafana's node graph
+  // posts them (grafana/grafana@fb5a7e9 public/app/plugins/panel/nodeGraph/layout.ts:211-248). It takes one request at a time:
+  // one made while a layout runs waits, a newer one taking its place, so a running layout always finishes and is drawn, and only
+  // the newest request made meanwhile runs after it, on that layout and with the view as it is then. (Ending the running layout
+  // for each newer request, as Grafana does for its one layout per data set, starved arrivals at 200 sessions: the node set
+  // changes faster than a layout runs there.) Until a layout answers the last one stays drawn, and a node it has not placed is
+  // not drawn, nor its line.
+  const ask = useRef<(a: Ask) => void>(() => undefined);
+  useEffect(() => {
+    const worker = new Worker(new URL("./layout.worker.ts", import.meta.url), { type: "module" });
+    let running: (Ask & { keep: boolean }) | null = null;
+    let next: Ask | null = null;
+    const run = () => {
+      if (running || !next) return;
+      running = { ...next, keep: !following.current };
+      next = null;
+      const before = last.current?.group === running.group ? last.current.layout : null;
+      worker.postMessage({ nodes: running.nodes, pane: running.pane, last: before, keep: running.keep } satisfies LayoutRequest);
+    };
+    worker.onmessage = ({ data }: MessageEvent<Layout>) => {
+      const done = running!;
+      running = null;
+      // Asked for the Graph's view and answered after the owner took the view: asked again with it held (or the newer request
+      // waiting runs, with it held), or every node would move and the view refit under them.
+      if (!done.keep && !following.current) next ??= done;
+      // One made for another grouping than the newest request's is never drawn, nor built on.
+      else if (!next || next.group === done.group) {
+        fresh.current = data.fresh;
+        last.current = { group: done.group, key: done.key, layout: data };
+        setLaid(last.current);
+      }
+      run();
+    };
+    // A layout that throws frees the worker for the next request, as a worker per request did; the error is still reported.
+    worker.onerror = () => {
+      running = null;
+      run();
+    };
+    ask.current = (a) => {
+      next = a;
+      run();
+    };
+    return () => worker.terminate();
+  }, []);
+  useEffect(() => {
+    if (ready) ask.current({ group, key, nodes: graph.nodes.map(({ id, kind, parent, R, name, sub, room, provider }) => ({ id, kind, parent, R, name, sub, room, provider })), pane: size });
   }, [key, ready, size.w, size.h, fits]);
 
   useEffect(() => {
@@ -216,6 +270,9 @@ export function GraphLayout({ sessions, fleet, now, group, query, onScope }: Gra
   // outside the pane.
   const seen = useRef(query);
   useEffect(() => {
+    // A filter that changes the graph is fitted on the layout made for it, once it comes, not on one drawn till then; any other
+    // layout as it lands, an older request's included (it is drawn).
+    if (laid?.key !== key && seen.current !== query) return;
     const el = svgRef.current;
     const [asked, anew] = [seen.current !== query, fresh.current];
     [seen.current, fresh.current] = [query, false];
@@ -267,14 +324,18 @@ export function GraphLayout({ sessions, fleet, now, group, query, onScope }: Gra
     respond.open(n.s.id, el as HTMLElement);
     return true;
   };
+  const scale = Math.min(1, 1 / view.k);
+  const where = (p: Placed) => `translate(${p.x} ${p.y})${scale !== 1 ? ` scale(${scale})` : ""}`;
+  // The reserved form, or the richest whose zoom the view has reached (model.ts zooms).
+  const formAt = (l: Layout, n: GraphNode, p: Placed) => p.more.reduce<Form | null>((f, m) => (m.z <= view.k + 1e-9 ? m.form : f), formsOf(n, l.level).base);
+  // A label's own size on screen down to the layout's scale, the drawing's below it.
+  const labelR = (l: Layout) => 1 / Math.min(1, Math.max(view.k, l.k));
   const node = (n: GraphNode): ReactNode => {
     const p = layout?.at.get(n.id);
     if (!layout || !p) return null;
     const R = n.kind === "centre" ? layout.Rc : n.R;
-    // The reserved form, or the richest whose zoom the view has reached (model.ts zooms).
-    const form = p.more.reduce<Form | null>((f, m) => (m.z <= view.k + 1e-9 ? m.form : f), formsOf(n, layout.level).base);
-    const scale = Math.min(1, 1 / view.k);
-    const common = { "data-node": n.id, "data-kind": n.kind, transform: `translate(${p.x} ${p.y})${scale !== 1 ? ` scale(${scale})` : ""}` };
+    const form = formAt(layout, n, p);
+    const common = { "data-node": n.id, "data-kind": n.kind, transform: where(p) };
     if (n.kind === "centre")
       return (
         <g key={n.id} {...common} className="gn gn-centre" aria-hidden="true">
@@ -287,8 +348,7 @@ export function GraphLayout({ sessions, fleet, now, group, query, onScope }: Gra
         <MarkOf n={n} R={R} />
         <circle className="gn-ring" r={R + 4} />
         {n.clash ? <path className="gn-clash" transform={`translate(${-0.72 * (R + 5)} ${-0.72 * (R + 5)})`} d={CLASH_D} /> : null}
-        {/* Its own size on screen down to the layout's scale, the drawing's below it. */}
-        {form ? <Label n={n} side={p.side} lo={R + 6} form={form} r={1 / Math.min(1, Math.max(view.k, layout.k))} /> : null}
+        {form ? <Label n={n} side={p.side} lo={R + 6} form={form} r={labelR(layout)} /> : null}
       </>
     );
     const { s, a, scope } = n;
@@ -314,12 +374,29 @@ export function GraphLayout({ sessions, fleet, now, group, query, onScope }: Gra
         </g>
       );
     }
-    // A session opens its page, an amber one the answer panel; a fold opens its session's page, where every agent is listed.
+    // A session opens its page, an amber one the answer panel; a fold opens its session's page, where every agent is listed. A
+    // session under the pointer or focused keeps its name in view (kept).
+    const near = n.kind === "session" ? { onPointerEnter: () => setHovered(n.id), onPointerLeave: () => setHovered(null), onFocus: () => setFocused(n.id), onBlur: () => setFocused(null) } : {};
     return (
-      <a key={n.id} {...common} className="gn" href={hashFor("session", s.id)} aria-label={n.title} onClick={(e) => answer(n, e.currentTarget) && e.preventDefault()}>
+      <a key={n.id} {...common} {...near} className="gn" href={hashFor("session", s.id)} aria-label={n.title} onClick={(e) => answer(n, e.currentTarget) && e.preventDefault()}>
         {body}
       </a>
     );
+  };
+  // A session whose name waits for zoom (model.ts LEVELS, the last) draws its first form anyway while it is hovered, focused or
+  // picked (the inspector shows one of its loops): over every node and line, in one group after them, as sigma draws its
+  // hovered and highlighted nodes' labels on top (jacomyal/sigma.js@913e69c packages/sigma/src/sigma.ts:1029-1090) and Kiali
+  // lifts a hovered node's (kiali/kiali@e85d1ba frontend/src/pages/Graph/styles/styleNode.tsx:166,189).
+  const kept = (id: string | null): ReactNode => {
+    const n = graph.nodes.find((g) => g.id === id);
+    const p = n && layout?.at.get(n.id);
+    if (!layout || !n || !p || formAt(layout, n, p)) return null;
+    const first = formsOf(n, layout.level).more[0];
+    return first ? (
+      <g key={n.id} transform={where(p)}>
+        <Label n={n} side={p.side} lo={n.R + 6} form={first} r={labelR(layout)} />
+      </g>
+    ) : null;
   };
 
   if (!drawn) return null;
@@ -339,8 +416,12 @@ export function GraphLayout({ sessions, fleet, now, group, query, onScope }: Gra
             })}
           </g>
           {graph.nodes.map(node)}
+          <g className="gn-kept" aria-hidden="true">
+            {[...new Set([hovered, focused, picked ? `s:${picked.sessionId}` : null])].map(kept)}
+          </g>
         </g>
       </svg>
+      {layout ? null : <p className="graph-wait">Laying out…</p>}
       <div className="graph-zoom" role="group" aria-label="Zoom">
         <button type="button" className="ui-button" aria-label="Zoom out" title="Zoom out (−)" onClick={() => zoomBy(1 / STEP_K)} disabled={view.k <= MIN_K + 1e-6}>
           −

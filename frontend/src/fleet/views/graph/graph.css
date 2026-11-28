@@ -41,6 +41,18 @@
   text-align: center;
   color: var(--muted);
 }
+/* While no layout exists for the grouping (the first open, a new grouping), centred in the muted ink, as Grafana's node graph
+   says "Computing layout" while its worker runs (grafana/grafana@fb5a7e9 public/app/plugins/panel/nodeGraph/NodeGraph.tsx:112-118,306-309). */
+.graph-wait {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  color: var(--muted);
+  pointer-events: none;
+}
 
 /* Lines neutral (state is on the nodes), a working child's darker; messages its faint dots. */
 .ge,
@@ -122,6 +134,10 @@
 }
 .gn:focus-visible .gn-ring {
   stroke-dasharray: 3 2;
+}
+/* A hovered, focused or picked session's name drawn over everything (GraphLayout kept) never takes the pointer from its node. */
+.gn-kept {
+  pointer-events: none;
 }
 
 /* A label's knockout: .gn-knock lays the ground behind each line as wide as the layout's estimate of it (GraphLayout Label),

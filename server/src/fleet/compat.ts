@@ -35,6 +35,9 @@ export const REPORTER_SUPPORT: { readonly [reporter: string]: ReporterSupport } 
   'codex-reporter': { min: '0.3.0', max: serverVersion() },
   // Hermes sessions, observed only.
   'hermes-reporter': { min: '0.1.0', max: serverVersion() },
+  // OpenCode sessions, answered, and Pi sessions, observed only, each from its first release.
+  'opencode-reporter': { min: '0.5.0', max: serverVersion() },
+  'pi-reporter': { min: '0.5.0', max: serverVersion() },
 };
 
 /** A reporter's range; null when the server has none for it, which is accepted and reads as `unknown`. */

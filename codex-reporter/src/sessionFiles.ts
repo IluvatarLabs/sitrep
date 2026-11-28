@@ -8,7 +8,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { pipeline } from 'node:stream';
 import zlib from 'node:zlib';
-import { callHash, LIMITS, RESPOND_LIMITS } from '../../server/src/fleet/protocol.js';
+import { callHash, LIMITS, RESPOND_LIMITS, type ServiceTier } from '../../server/src/fleet/protocol.js';
 import { capture } from './config.js';
 import { activityText, clip, clipFreeText, excerpt, promptName, rawText, redact, shortName, summarizeCall } from './report.js';
 import type { Line } from './spool.js';
@@ -180,6 +180,11 @@ export type RolloutRecord =
       historyMode: 'legacy' | 'paginated' | null;
     }
   | { kind: 'turnContext'; model: string | null; effort: string | null; cwd: string | null }
+  /**
+   * The settings Codex applied to a thread (`thread_settings_applied`, `protocol/src/protocol.rs:2553-2568` at rust-v0.172.0): only
+   * the thread it names (absent in older files; a copied snapshot keeps its first owner's) and its service tier (serviceTierOf).
+   */
+  | { kind: 'settings'; threadId: string | null; tier: ServiceTier }
   | { kind: 'turnStarted'; turnId: string | null; contextWindow: number | null }
   | { kind: 'turnEnded'; aborted: boolean; failed: boolean; errorCategory: string | null; answer: string | null }
   | { kind: 'tokens'; total: RawUsage | null; last: RawUsage | null; window: number | null; primary: RawWindow | null; secondary: RawWindow | null; hasLimits: boolean }
@@ -250,7 +255,7 @@ const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : nul
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
 /** The record types and payload types the reporter reads; every other line is skipped without being parsed. */
-const WANTED_EVENTS = new Set(['task_started', 'task_complete', 'turn_aborted', 'token_count', 'item_completed', 'agent_message', 'patch_apply_end', 'user_message']);
+const WANTED_EVENTS = new Set(['task_started', 'task_complete', 'turn_aborted', 'token_count', 'item_completed', 'agent_message', 'patch_apply_end', 'user_message', 'thread_settings_applied']);
 const WANTED_ITEMS = new Set(['function_call', 'custom_tool_call', 'local_shell_call', 'function_call_output', 'custom_tool_call_output', ...(capture === 'full' ? ['reasoning'] : [])]);
 const HEAD = /"type":"([a-z_]+)"(?:,"payload":\{"type":"([A-Za-z_]+)")?/;
 /** The markers of the reply envelope the Codex desktop app and TUI answer async questions with (`context-fragments/src/answered_question.rs:41-46`). */
@@ -258,12 +263,14 @@ export const REPLY_OPEN = '<send_user_message_question_reply>';
 export const REPLY_CLOSE = '</send_user_message_question_reply>';
 
 /**
- * One session-file line in the reporter's terms; null for a line it does not read. `usageOnly`: only usage records and the
- * `turn_context`s that name their model are read (a thread's older files). Never throws.
+ * One session-file line in the reporter's terms; null for a line it does not read. `usageOnly`: only usage records, the
+ * `turn_context`s that name their model, and the settings and turn starts that give their tier are read (a thread's older
+ * files). Never throws.
  */
 export function parseRolloutLine(text: string, at: number, usageOnly = false): ParsedLine | null {
   const head = HEAD.exec(text.slice(0, 400));
-  if (usageOnly && head?.[1] !== 'turn_context' && head?.[1] !== 'token_usage_record') return null;
+  const tierEvent = head?.[1] === 'event_msg' && (head[2] === 'thread_settings_applied' || head[2] === 'task_started');
+  if (usageOnly && head?.[1] !== 'turn_context' && head?.[1] !== 'token_usage_record' && !tierEvent) return null;
   if (head) {
     const [, type, sub] = head;
     if (type !== 'session_meta' && type !== 'turn_context' && type !== 'event_msg' && type !== 'response_item' && type !== 'token_usage_record') return null;
@@ -318,6 +325,22 @@ function errorCategory(v: unknown): string | null {
   const o = obj(info);
   return (o && Object.keys(o)[0]) || null;
 }
+
+/**
+ * `thread_settings.service_tier` as the report's `serviceTier`, as Codex reads it at rust-v0.172.0: none or
+ * `"default"` is no tier (`core/src/session/mod.rs:1338-1352`, `protocol/src/openai_models.rs:1149-1154`), `standard`;
+ * `"priority"` and the `"fast"` it is chosen as (`protocol/src/config_types.rs:547-553`), `"flex"` and `"ultrafast"`
+ * (`features/src/lib.rs:684-690`) as themselves; any other value, one the contract cannot name, `unrecorded`. A Map, so a value
+ * such as `constructor` matches nothing.
+ */
+const SERVICE_TIER_OF: ReadonlyMap<string, ServiceTier> = new Map([
+  ['default', 'standard'],
+  ['priority', 'priority'],
+  ['fast', 'priority'],
+  ['flex', 'flex'],
+  ['ultrafast', 'ultrafast'],
+]);
+const serviceTierOf = (v: unknown): ServiceTier => (v === undefined || v === null ? 'standard' : (typeof v === 'string' && SERVICE_TIER_OF.get(v)) || 'unrecorded');
 
 /** The file paths an `apply_patch` body names (`*** Add File:`, `*** Update File:`, `*** Delete File:`, `*** Move to:`); the body itself is not kept. */
 export function patchPaths(patch: string): string[] {
@@ -384,6 +407,11 @@ function recordOf(type: string, p: Obj): RolloutRecord | null {
     switch (p.type) {
       case 'task_started':
         return { kind: 'turnStarted', turnId: str(p.turn_id), contextWindow: num(p.model_context_window) };
+      // `thread_settings` is required in Codex's record; nothing of it but the tier is kept.
+      case 'thread_settings_applied': {
+        const settings = obj(p.thread_settings);
+        return settings ? { kind: 'settings', threadId: str(p.thread_id), tier: serviceTierOf(settings.service_tier) } : null;
+      }
       // `error` is the turn's terminal error (a failed turn); its `codex_error_info`, when present, is the category.
       case 'task_complete':
         return { kind: 'turnEnded', aborted: false, failed: !!p.error, errorCategory: errorCategory(p.error), answer: str(p.last_agent_message) ? excerpt(p.last_agent_message as string) : null };

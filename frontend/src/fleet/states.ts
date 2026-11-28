@@ -1,72 +1,15 @@
 // The state a session shows everywhere: one word, one mark (ui/Station) and one colour per state, and the line
 // that says it with its fact. Pure.
-import { MAIN_LOOP } from "../../../server/src/fleet/protocol";
+import { isHeadless, liveCount, liveOpenAsk, MAIN_LOOP, needsYou, openAsk, STATE_WORD, stateOf, type State } from "../../../server/src/fleet/protocol";
 import { fmtAge, plural } from "./format";
-import { isHeadlessSurface } from "./provider";
-import type { AgentView, AskKind, AskSummary, ErroredState, SessionView } from "./types";
+import type { AgentView, AskKind, ErroredState, SessionView } from "./types";
 import { dotsText } from "./ui/Dots";
 import { backgroundFact, idleOnBackground, isQuestionTool, toolOfNote } from "./waiting";
 
-export type State = "working" | "needs-you" | "idle" | "stuck" | "failed" | "done";
-
-/** One word per state, in the state bar's order. */
-export const STATE_WORD: Readonly<Record<State, string>> = {
-  "needs-you": "Needs you",
-  working: "Working",
-  idle: "Idle",
-  stuck: "Stuck",
-  failed: "Failed",
-  done: "Done",
-};
-
-type StateInput = Pick<SessionView, "status" | "waitReason" | "background" | "asks" | "errored" | "stuck" | "hostSurface" | "respond">;
-
-/** The ask a session's line and its answer button are about: the newest open one, the main loop's before an agent's. */
-export function openAsk({ asks }: Pick<SessionView, "asks">): AskSummary | null {
-  let main: AskSummary | null = null;
-  let any: AskSummary | null = null;
-  for (const a of asks) {
-    if (a.state === "closed") continue;
-    if (!any || a.openedAt > any.openedAt) any = a;
-    if (a.agentId === null && (!main || a.openedAt > main.openedAt)) main = a;
-  }
-  return main ?? any;
-}
-
-/**
- * A live (not done) session holding an ask that is not closed. It wants its owner whatever its status: a Codex async question
- * arrives while the turn keeps running (as Codex's TUI shows a question while "Working").
- */
-export const liveOpenAsk = (s: Pick<SessionView, "status" | "asks">): boolean => s.status !== "done" && s.asks.some((a) => a.state !== "closed");
-
-/**
- * A run nobody can answer or attach to: `claude -p` and the SDK, `codex exec`. Its surface says so (provider isHeadlessSurface:
- * `headless`, `codex_exec`), or its respond limits do (`not-interactive`), which is how a reporter with no surface or an older
- * one says it (codex-reporter 0.2.0 sends Codex's `source`, `exec` for `codex exec`). Only a `claude --bg` job (`background`)
- * is never headless by its limits: when nobody is attached to it, it counts as detached.
- */
-export function isHeadless(s: Pick<SessionView, "hostSurface" | "respond">): boolean {
-  const surface = s.hostSurface?.trim() ?? "";
-  return isHeadlessSurface(surface) || (surface !== "background" && s.respond?.limits.includes("not-interactive") === true);
-}
-
-/**
- * The session wants its owner: a question, a permission or a plan, or an open ask. An idle turn does not, nor a headless
- * run (isHeadless), which nobody can answer.
- */
-export function needsYou(s: Pick<SessionView, "status" | "waitReason" | "background" | "asks" | "hostSurface" | "respond">): boolean {
-  if (isHeadless(s)) return false;
-  return liveOpenAsk(s) || (s.status === "waiting" && s.waitReason !== "idle" && !idleOnBackground(s));
-}
-
-/** The state shown. Needing the owner comes before failing, so every count of "needs you" is one rule (needsYou). */
-export function stateOf(s: StateInput): State {
-  if (s.status === "done") return "done";
-  if (needsYou(s)) return "needs-you";
-  if (s.errored) return "failed";
-  if (s.stuck) return "stuck";
-  return s.status === "waiting" && s.waitReason === "idle" ? "idle" : "working";
-}
+// The state, the word for it, whether a session needs you, the ask it is about, and the live count: one implementation in
+// protocol.ts, which the server's notices, agent tools and the opencode-reporter read too,
+// re-exported here so no importer changes.
+export { isHeadless, liveCount, liveOpenAsk, needsYou, openAsk, STATE_WORD, stateOf, type State };
 
 /**
  * The rows that wait on agents they launched, keyed by agent id (MAIN_LOOP for the main loop): a running row with running
@@ -148,9 +91,6 @@ export function stateLine(s: SessionView, now: number): string {
       return word;
   }
 }
-
-/** How many sessions are live: every state but done (stateOf). */
-export const liveCount = (sessions: readonly Pick<SessionView, "status">[]): number => sessions.filter((s) => s.status !== "done").length;
 
 // ---- the status kind respondGate (respond.ts, an answer path) uses ----------------------------------------------------------
 

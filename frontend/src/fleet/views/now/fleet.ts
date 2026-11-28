@@ -2,12 +2,12 @@
 // and grouped, and counted by state for the state bar; and what a card and a List row say about a session besides its figures:
 // what it is doing in one line (Details off), or with Details on, what it is doing, its plan step, and its notes and relations.
 // Pure.
-import { MAIN_LOOP } from "../../../../../server/src/fleet/protocol";
+import { MAIN_LOOP, stateCounts } from "../../../../../server/src/fleet/protocol";
 import { HOOKS_OFF_NOTE, versionNote } from "../../components/SessionCard";
 import { fmtAge, plural } from "../../format";
 import { groupSessions, type Group, type GroupBy } from "../../groups";
-import { sortSessions, splitDetached, STATUS_FILTERS, type SortKey, type StatusFilter } from "../../logic";
-import { liveCount, stateLine, stateOf, STATE_WORD, waitingOnByRow } from "../../states";
+import { sortSessions, splitDetached, type SortKey } from "../../logic";
+import { stateLine, stateOf, STATE_WORD, waitingOnByRow } from "../../states";
 import type { SessionView } from "../../types";
 import { dotsText } from "../../ui/Dots";
 import { agentName } from "../map/layout";
@@ -32,17 +32,8 @@ export function shapeFleet(inView: readonly SessionView[], now: number, choice: 
   return { shown, groups: groupSessions(shown, choice.groupBy, labels) };
 }
 
-/**
- * The state bar's counts: the sessions by state and the live ones in all (an ended one, shown until it leaves, is not), background
- * ones set aside unless shown, as the Fleet would show them.
- */
-export function stateCounts(list: readonly SessionView[], now: number, background: boolean): Record<StatusFilter, number> {
-  const pool = splitDetached(list, now, background).shown;
-  const counts = Object.fromEntries(Object.keys(STATUS_FILTERS).map((k) => [k, 0])) as Record<StatusFilter, number>;
-  for (const s of pool) counts[stateOf(s)] += 1;
-  counts.all = liveCount(pool);
-  return counts;
-}
+/** The state bar's counts, by state and live in all, as the Fleet would show them: protocol.ts's, the agent tools' too. */
+export { stateCounts };
 
 /** A tool's name as words: the harness's identifier with its `_` and `.` as spaces ("view_image" reads "view image"). */
 const toolWords = (tool: string | null | undefined): string | null => (tool ? tool.replace(/[_.]+/g, " ").trim() : null);

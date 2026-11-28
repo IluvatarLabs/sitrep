@@ -106,7 +106,7 @@ exports) and the commands that fix them. **Remove** and **Remove silent** take m
 
 ![Add a machine](tutorial/09-add-a-machine.png)
 
-**Add a machine** (the sidebar's "+") gives the commands to set one up, for its OS, each with Copy.
+**Add a machine** (the sidebar's "+") gives one line to set one up, for the OS and the harnesses you pick, with Copy.
 
 ## Settings
 
@@ -149,6 +149,13 @@ closed ones, another those seen in a single session. An issue opens to its newes
 read kept text, and its occurrences, each a link to the failing call. Signed in you can claim it, close it as resolved or as incorrectly flagged with a reason, and reopen it; one
 closed as resolved opens again by itself if the error comes back. **Copy brief** copies the issue as Markdown, to hand
 to an agent.
+
+## The phone page
+
+Needs you on a page of its own, for a phone: `/phone/` on the server, here `http://localhost:5173/phone/`. It lists every
+open question, permission and plan, longest wait first; tap one to see it and answer it. Signed in, **Notifications**
+sends a notice to the device when a session starts needing you. On a phone it is reached over HTTPS and installs on the
+home screen ([From a phone](OPERATIONS.md#from-a-phone)).
 
 ## Filter and keys
 

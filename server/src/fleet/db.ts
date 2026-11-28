@@ -3,7 +3,8 @@
 //
 // Tables: sessions, carrying their provider, machine, liveness and failure facts, and a blowout count that is null when the
 // reporter cannot know it; agents and their full texts; events; blowouts; one sample per session per second; the machines that
-// reported; the settings; the spend record, which nothing ever deletes; the owner's sign-ins, by a hash of their cookie;
+// reported; the settings; the spend record, which nothing ever deletes; the owner's sign-ins, by a hash of their cookie, and the
+// devices each turned notices on for;
 // Claude Code's API requests, each counted once, summed per session; and the record: a row per turn, model request and
 // tool call, its kept text with a full-text index, feedback, and what a person did to an issue.
 import { mkdirSync } from 'node:fs';
@@ -183,6 +184,11 @@ const MIGRATIONS: readonly string[] = [
   // Fleet.forget when the session leaves the live set). Reports never write them.
   `ALTER TABLE sessions ADD COLUMN claimed_by TEXT;
    ALTER TABLE sessions ADD COLUMN claimed_at INTEGER;`,
+  // 16: each device a sign-in turned notices on for (push.ts): its push address (an endpoint, never logged) and keys, the sign-in
+  // that owns it, so ending the sign-in ends it, and `bound`, the SHA-256 of the admin secret and the endpoint, so a new secret
+  // ends it at the next start.
+  `CREATE TABLE push_subscriptions (endpoint TEXT PRIMARY KEY, sign_in TEXT NOT NULL REFERENCES sign_ins(id_hash) ON DELETE CASCADE,
+     p256dh TEXT NOT NULL, auth TEXT NOT NULL, bound TEXT NOT NULL, created_at INTEGER NOT NULL) WITHOUT ROWID;`,
 ];
 
 export { sessionKey } from './protocol.js';
@@ -426,6 +432,16 @@ export interface MachineRow {
   codex_daemon: string | null;
 }
 
+/** A `push_subscriptions` row: a device's push address and keys, the sign-in that owns it, and its binding to the admin secret. */
+export interface PushRow {
+  endpoint: string;
+  sign_in: string;
+  p256dh: string;
+  auth: string;
+  bound: string;
+  created_at: number;
+}
+
 /** An `edit` event inside the collision window, with the names of its loop and the machine of its session. */
 export interface EditRow {
   session_id: string;
@@ -519,11 +535,12 @@ export function openDb(file: string): DatabaseSync {
 export const REPLAY_STEP = 1_000_000;
 
 /**
- * The harnesses whose reporters read the harness's stored record, codex-reporter its session files and hermes-reporter Hermes's
- * store, and so can send history as one rise. Claude usage arrives a request at a time from Claude Code's telemetry and never as
- * history, and one live Claude request can rise by more than REPLAY_STEP.
+ * The harnesses whose reporters read the harness's stored record, codex-reporter its session files, hermes-reporter Hermes's
+ * store, opencode-reporter OpenCode's session log and pi-reporter Pi's session entries, and so can send history as one rise.
+ * Claude usage arrives a request at a time from Claude Code's telemetry and never as history, and one live Claude request can
+ * rise by more than REPLAY_STEP.
  */
-export const READS_HISTORY: readonly string[] = ['codex', 'hermes'];
+export const READS_HISTORY: readonly string[] = ['codex', 'hermes', 'opencode', 'pi'];
 
 /** A sample of a session of `provider` whose rise is its reporter reading history, which every token chart leaves out; judged on every kind's rise. */
 export const isReplay = (s: Pick<SampleRow, 'tokens_delta'>, provider: string): boolean => READS_HISTORY.includes(provider) && s.tokens_delta >= REPLAY_STEP;
@@ -590,6 +607,11 @@ export class FleetDb {
 
   getSession(id: string): SessionRow | undefined {
     return this.one('SELECT * FROM sessions WHERE id = ?', id);
+  }
+
+  /** The stored sessions whose harness gave them `nativeId`, most recently heard from first, at most 10: one per machine it ran on. */
+  sessionIdsByNative(nativeId: string): string[] {
+    return this.all<{ id: string }>('SELECT id FROM sessions WHERE native_id = ? ORDER BY last_seen_at DESC LIMIT 10', nativeId).map((r) => r.id);
   }
 
   /** The sessions that may still be on the wall, oldest first: not dropped, and not ended or ended after `endedSince`. */
@@ -820,6 +842,27 @@ export class FleetDb {
   /** Ends one sign-in (`idHash`), or every one (no argument); how many ended. */
   endSignIns(idHash?: string): number {
     return idHash === undefined ? this.run('DELETE FROM sign_ins') : this.run('DELETE FROM sign_ins WHERE id_hash = ?', idHash);
+  }
+
+  // Push subscriptions, by endpoint, each owned by a sign-in: whatever ends the sign-in (above) ends them with it.
+
+  /** Stores a device's subscription; one sent again takes the sender's sign-in, keys and binding, and keeps when it was first stored. */
+  putPushSubscription(row: PushRow): void {
+    this.write('push_subscriptions', row, ['endpoint'], { created_at: 'push_subscriptions.created_at' });
+  }
+
+  dropPushSubscription(endpoint: string): void {
+    this.run('DELETE FROM push_subscriptions WHERE endpoint = ?', endpoint);
+  }
+
+  /** The subscriptions whose sign-in was used at or after `usedSince`: the devices a notice goes to. */
+  pushSubscriptions(usedSince: number): Pick<PushRow, 'endpoint' | 'p256dh' | 'auth'>[] {
+    return this.all('SELECT p.endpoint AS endpoint, p.p256dh AS p256dh, p.auth AS auth FROM push_subscriptions p JOIN sign_ins s ON s.id_hash = p.sign_in WHERE s.last_used_at >= ?', usedSince);
+  }
+
+  /** Every subscription's endpoint and its binding to the admin secret it was stored under. */
+  pushBindings(): Pick<PushRow, 'endpoint' | 'bound'>[] {
+    return this.all('SELECT endpoint, bound FROM push_subscriptions');
   }
 
 

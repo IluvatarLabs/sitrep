@@ -1,23 +1,28 @@
 #!/usr/bin/env -S npx tsx
 // SITREP doctor: read-only checks of this machine.
-// Node, the clone and its build, the Claude and Codex plugins, Claude Code's telemetry, the codex-reporter service, the server
-// each reporter sends to, whether it takes their admin secret and whether the versions fit, and the machine id. Each problem
-// prints the command that fixes it.
+// Node, the clone and its build, the Claude and Codex plugins, Claude Code's telemetry, the codex-reporter and opencode-reporter
+// services, OpenCode's service registration, the Pi extension, the server each reporter sends to, whether it takes their admin
+// secret and whether the versions fit, and the machine id. Each problem prints the command that fixes it.
 //
 // It changes nothing: it reads files, runs `--version` and list commands and the telemetry headers helper (its output, which
 // holds the secret, is never printed), asks Codex's app-server for `hooks/list` (the daemon when one runs, else a private
-// `codex app-server`), reads the server's /api/fleet/state, and asks it for an answer to no session (checkSecrets).
+// `codex app-server`), reads the server's /api/fleet/state, and asks it for an answer to no session (checkSecrets). It never
+// runs `opencode`, and never prints the password in OpenCode's registration file.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { MACHINE_HEADER, TOKEN_HEADER, VIEW_GATED, type ReporterName, type StateBody } from '../server/src/fleet/protocol.ts';
+import { CAPTURE_LEVELS, MACHINE_HEADER, TOKEN_HEADER, VIEW_GATED, type ReporterName, type StateBody } from '../server/src/fleet/protocol.ts';
 import {
   CLAUDE_DEFAULT_URL as DEFAULT_URL,
   CLAUDE_SETTINGS,
   CODEX_REPORTER,
   MACHINE_ID_FILE,
+  OPENCODE_REPORTER,
+  PI_ENV,
+  PI_EXTENSION,
+  PI_MARKER,
   PLATFORM,
   REPO_ROOT,
   REPORTER_ENV,
@@ -34,6 +39,10 @@ import {
   nodeAtLeast,
   openCodexAppServer,
   ownsTelemetry,
+  piExtension,
+  piExtensionText,
+  piFloor,
+  piVersion,
   readClaudeSettings,
   serviceFile,
   telemetrySettings,
@@ -47,8 +56,9 @@ const HELP = `doctor: check this machine's SITREP setup. Changes nothing.
 Usage: npx tsx scripts/doctor.ts
 
 Checks Node, the clone and its build, the Claude Code plugin and Claude Code's telemetry, the Codex plugin and its hook
-trust, the codex-reporter service, the server each reporter sends to, whether it takes their admin secret and whether the
-versions fit, and the machine id. Each problem prints the command that fixes it. Exits 1 when there is a problem.`;
+trust, the codex-reporter service, the opencode-reporter service and OpenCode's background service registration, the Pi
+extension, the server each reporter sends to, whether it takes their admin secret and whether the versions fit, and the
+machine id. Each problem prints the command that fixes it. Exits 1 when there is a problem.`;
 
 let problems = 0;
 const ok = (text: string): void => console.log(`  ✓ ${text}`);
@@ -104,6 +114,10 @@ async function main(): Promise<number> {
   // machine may have Codex and report nothing, and an uninstall keeps the config.
   const reporterHere = PLATFORM ? fs.existsSync(serviceFile(CODEX_REPORTER)) : fs.existsSync(REPORTER_ENV);
   const codexHere = codexVersion !== null || reporterHere;
+  // opencode-reporter is installed here when its service is; the Pi extension, when its file starts with install's marker.
+  const opencodeHere = fs.existsSync(serviceFile(OPENCODE_REPORTER));
+  const piText = piExtensionText();
+  const piHere = piText !== null && piText.startsWith(PI_MARKER);
   // How a reporter here is (re)installed: on the server machine it finds the server and its secret itself.
   const install = (flag: string): string => (serverHere ? `npx tsx scripts/install.ts ${flag} --apply` : `npx tsx scripts/install.ts ${flag} --url <server URL> --token-stdin --apply (README: Add a machine)`);
   /**
@@ -119,12 +133,13 @@ async function main(): Promise<number> {
   // Node, the clone and the build.
   const need = serverHere ? SERVER.minNode : CODEX_REPORTER.minNode;
   if (nodeAtLeast(need)) ok(`Node ${process.versions.node}`);
-  else bad(`Node ${process.versions.node}; ${serverHere ? 'the server' : 'codex-reporter'} needs ${need} or later`, `nvm install ${need.split('.')[0] ?? need}`);
+  else bad(`Node ${process.versions.node}; ${serverHere ? 'the server' : 'the reporters'} need${serverHere ? 's' : ''} ${need} or later`, `nvm install ${need.split('.')[0] ?? need}`);
   if (fs.existsSync(path.join(REPO_ROOT, 'node_modules'))) ok('Dependencies installed');
   else bad('Dependencies not installed', 'npm ci');
   const builds = [
     ...(serverHere ? [{ what: 'server', file: SERVER.entry, cmd: 'npm run build' }, { what: 'dashboard', file: path.join(REPO_ROOT, 'frontend', 'dist', 'index.html'), cmd: 'npm run build' }] : []),
     ...(reporterHere ? [{ what: 'codex-reporter', file: CODEX_REPORTER.entry, cmd: 'npm run build -w codex-reporter' }] : []),
+    ...(opencodeHere ? [{ what: 'opencode-reporter', file: OPENCODE_REPORTER.entry, cmd: 'npm run build -w opencode-reporter' }] : []),
   ];
   const unbuilt = builds.filter((b) => !fs.existsSync(b.file));
   if (unbuilt.length) bad(`Not built: ${unbuilt.map((b) => b.what).join(', ')}`, [...new Set(unbuilt.map((b) => b.cmd))].join(' && '));
@@ -184,6 +199,56 @@ async function main(): Promise<number> {
     else bad('codex-reporter not running', `${restart(CODEX_REPORTER)}; logs: ${logs(CODEX_REPORTER)}`);
   }
 
+  // OpenCode. opencode-reporter reads codex-reporter's config and finds OpenCode's background service by the file the service
+  // registers itself in, as OpenCode's own client does (@opencode/client Service.discover: $XDG_STATE_HOME, else ~/.local/state,
+  // then opencode/service.json). The reporter's XDG_STATE_HOME is its config's: its service sets only PATH.
+  const sharedEnv = fs.existsSync(REPORTER_ENV) ? fs.readFileSync(REPORTER_ENV, 'utf8') : null;
+  const registrationIn = (xdg: string | null | undefined): string => path.join(xdg || path.join(os.homedir(), '.local', 'state'), 'opencode', 'service.json');
+  const registration = registrationIn(sharedEnv && envValue(sharedEnv, 'XDG_STATE_HOME'));
+  if (!opencodeHere) skip(fs.existsSync(registration) ? `OpenCode's background service runs here but reports nothing: opencode-reporter is not installed (${install('--opencode')})` : 'opencode-reporter not installed');
+  else {
+    if (sharedEnv === null) bad(`No opencode-reporter config (${tilde(REPORTER_ENV)}, which codex-reporter shares)`, install('--opencode'));
+    else {
+      if (!envValue(sharedEnv, 'CODEX_REPORTER_TOKEN')) bad('opencode-reporter has no admin secret', install('--opencode'));
+      sendsTo((envValue(sharedEnv, 'CODEX_REPORTER_SERVER_URL') || DEFAULT_URL).replace(/\/+$/, ''), 'opencode-reporter', envValue(sharedEnv, 'CODEX_REPORTER_TOKEN'), 'its config holds none');
+    }
+    if (running(OPENCODE_REPORTER)) ok('opencode-reporter running');
+    else bad('opencode-reporter not running', `${restart(OPENCODE_REPORTER)}; logs: ${logs(OPENCODE_REPORTER)}`);
+    // OpenCode's service writes the file when it starts and removes it when it stops: none means no service now. OpenCode
+    // started from this shell registers under this shell's state folder, which can differ from the reporter's.
+    const shellRegistration = registrationIn(process.env.XDG_STATE_HOME);
+    if (fs.existsSync(registration)) {
+      const reg = json<{ version?: unknown; url?: unknown }>(fs.readFileSync(registration, 'utf8'));
+      if (typeof reg?.url !== 'string') bad(`${tilde(registration)} is not an OpenCode service registration`, 'quit OpenCode and open it again: its background service writes the file when it starts');
+      else ok(`OpenCode's background service ${typeof reg.version === 'string' ? reg.version : '(version not recorded)'} at ${reg.url}`);
+    } else if (path.resolve(shellRegistration) !== path.resolve(registration) && fs.existsSync(shellRegistration)) {
+      bad(`OpenCode's background service is registered in ${tilde(shellRegistration)}, where opencode-reporter does not look`, `add XDG_STATE_HOME=${path.dirname(path.dirname(shellRegistration))} to ${tilde(REPORTER_ENV)}, then ${restart(OPENCODE_REPORTER)}`);
+    } else skip(`No OpenCode background service now (none registered in ${tilde(registration)}); opencode-reporter waits for the one the opencode terminal or desktop app starts`);
+  }
+
+  // Pi: the extension runs inside each pi process, with its own config; `pi --version` prints Pi's version and exits.
+  const piHave = piVersion();
+  if (piText === null) skip(piHave === null ? 'Pi not found' : `Pi${piHave ? ` ${piHave}` : ''} reports nothing from here: its extension is not installed (${install('--pi')})`);
+  else if (!piHere) bad(`${tilde(PI_EXTENSION)} is not SITREP's (its first line is not install's marker)`, `move it away, then ${install('--pi')}`);
+  else {
+    const floor = piFloor();
+    const old = Boolean(piHave && floor && !nodeAtLeast(floor, piHave));
+    if (piHave === null) bad('pi not found on this PATH, but the Pi extension is installed', 'put pi on the PATH');
+    else if (old) bad(`Pi ${piHave} is older than ${String(floor)}, the oldest the reporter runs on`, 'pi update');
+    if (piText !== piExtension()) bad(`${tilde(PI_EXTENSION)} loads the reporter from another clone, not this one`, install('--pi'));
+    else if (piHave !== null && !old) ok(`Pi extension, from this clone (Pi ${piHave || 'version not printed'})`);
+    const env = fs.existsSync(PI_ENV) ? fs.readFileSync(PI_ENV, 'utf8') : null;
+    if (env === null) bad(`No pi-reporter config (${tilde(PI_ENV)})`, install('--pi'));
+    else {
+      const token = envValue(env, 'PI_REPORTER_TOKEN');
+      // As the extension reads it, codex-reporter's rule (codex-reporter/src/config.ts:19-21): another value reports nothing.
+      const capture = (envValue(env, 'PI_REPORTER_CAPTURE') ?? '').toLowerCase() || 'trace';
+      if (!token) bad('pi-reporter has no admin secret', install('--pi'));
+      if (!(CAPTURE_LEVELS as readonly string[]).includes(capture)) bad(`pi-reporter's capture "${capture}" is not off, trace or full, so it reports nothing`, `set PI_REPORTER_CAPTURE in ${tilde(PI_ENV)}`);
+      sendsTo((envValue(env, 'PI_REPORTER_SERVER_URL') || DEFAULT_URL).replace(/\/+$/, ''), 'pi-reporter', token, 'its config holds none');
+    }
+  }
+
   // The machine id, and the servers the reporters send to. A missing file is made by the next reporter to start; no
   // reporter makes a new id over one that is there but cannot be read or holds no id.
   let idText: string | null = null;
@@ -204,7 +269,7 @@ async function main(): Promise<number> {
   const idRow = 'docs/OPERATIONS.md#troubleshooting ("Nothing reports from a machine")';
   if (machineId) ok(`Machine id ${machineId} (${tilde(MACHINE_ID_FILE)})`);
   else if (idUnread !== null || idText !== null) bad(`${tilde(MACHINE_ID_FILE)} ${idUnread === null ? 'holds no machine id' : `cannot be read (${idUnread})`}`, `fix its permission or delete it; a new id makes a new machine row (${idRow})`);
-  else if (claudeVersion !== null || codexHere) notYet(`No machine id yet (${tilde(MACHINE_ID_FILE)})`, `start codex-reporter or a Claude Code session; either creates it (${idRow})`);
+  else if (claudeVersion !== null || codexHere || opencodeHere || piHere) notYet(`No machine id yet (${tilde(MACHINE_ID_FILE)})`, `start codex-reporter or opencode-reporter, or a Claude Code or Pi session; any of them creates it (${idRow})`);
 
   console.log(problems ? `\n${String(problems)} problem${problems === 1 ? '' : 's'}.` : '\nNo problems.');
   return problems ? 1 : 0;
@@ -293,9 +358,11 @@ async function checkServer(url: string, senders: Sender[], machineId: string | n
     notYet(`No report from this machine at ${url} yet`, 'start a session; if it still does not appear, see docs/OPERATIONS.md#troubleshooting');
     return;
   }
-  // Claude: the machine's Update command, whose installer runs `claude plugin update` (install.ts), then a restart, which that
-  // command itself asks for ("Restart to apply changes"); as Machines gives it.
-  const update = { claude: 'git pull && npm ci && npx tsx scripts/install.ts --claude --apply, then restart (resume) open Claude Code sessions', codex: `git pull && npm ci && npm run build -w codex-reporter && ${restart(CODEX_REPORTER)}` };
+  // The machine's Update command, as Machines gives it: the installer with no component named installs again every reporter here,
+  // which runs `claude plugin update` and restarts codex-reporter (install.ts); Claude Code sessions then take it once restarted,
+  // as that command itself asks ("Restart to apply changes").
+  const updateCommand = 'git pull --ff-only && npm ci && npm run build && npx tsx scripts/install.ts --apply';
+  const update = { claude: `${updateCommand}, then restart (resume) open Claude Code sessions`, codex: updateCommand };
   for (const provider of ['claude', 'codex'] as const) {
     const r = row.reporters[provider];
     if (r === null) continue;

@@ -88,6 +88,8 @@
 .mc-add { --panel-w: 640px; }
 .mc-add-body { display: grid; gap: var(--s4); padding: var(--s4) var(--s5); }
 .mc-add .ui-segment-options > button:disabled { cursor: default; }
+/* Four harnesses: in a narrow panel the toggles go under their label rather than past the panel's edge. */
+.mc-add .ui-field-row { flex-wrap: wrap; }
 .mc-steps { display: grid; gap: var(--s3); margin: 0; padding-left: var(--s5); }
 .mc-steps li { padding-left: var(--s1); }
 .mc-steps li::marker { color: var(--muted); font-variant-numeric: tabular-nums; }

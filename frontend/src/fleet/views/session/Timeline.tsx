@@ -7,7 +7,11 @@
 // drawing. Either list is how a keyboard reaches what a mark says.
 // The drawing pans and zooms in time only: drag, or scroll sideways, to pan; pinch, Ctrl or ⌘ with the wheel, or − and + to zoom;
 // Fit shows the whole session and Now jumps to its live end. Until the owner moves the view it keeps fitting the session as it
-// grows. d3-zoom handles the gestures; the drawing is our own SVG, and its axis labels whatever span is in view.
+// grows. d3-zoom handles the gestures; the drawing is our own SVG, and its axis labels whatever span is in view. The axis and the
+// loops' header stay at the top of the page while the rows scroll under them, and leave with the last row: each is sticky in the
+// page's one scroller, the axis an SVG of its own beside the header, as SigNoz's waterfall holds its ruler
+// (SigNoz/signoz@7a52290 frontend/src/pages/TraceDetailsV3/TraceWaterfall/TraceWaterfallStates/Success/Success.module.scss:38-57)
+// and Airflow's Gantt its axis inside a clipping box (apache/airflow@bada068 …/Gantt/GanttTimeline.tsx:208,215-222).
 import { select } from "d3-selection";
 import { zoom, zoomIdentity, zoomTransform, type D3ZoomEvent, type ZoomBehavior, type ZoomTransform } from "d3-zoom";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
@@ -24,7 +28,8 @@ import type { SessionEvents } from "./useSessionEvents";
 
 /** The width of one figure of an axis label (the mono face's advance, 0.6 em, at --t-xs): a label that would run past the plot's right edge is left off. */
 const TICK_CH = 7.2;
-/** Row pitch; the axis band over the plot; room over the first row, so a count over a ring on the top line stays inside. */
+/** Row pitch; the axis band over the plot (its own SVG, held in view; session.css keeps a row picked into view clear of it);
+ * room over the first row, so a count over a ring on the top line stays inside. */
 const PITCH = 36;
 const AXIS_H = 26;
 const TOP = 8;
@@ -74,25 +79,27 @@ const clampK = (k: number) => Math.max(K_MIN, Math.min(K_MAX, k));
  * The plot's view of time: d3-zoom on the x axis only (y is held at 0), anchored at the session's start. The wheel zooms only
  * with Ctrl or ⌘ (a trackpad pinch arrives that way), so a plain scroll still scrolls the page; a sideways scroll pans.
  * Every gesture, and −, + and Now, leave the view where the owner put it; Fit goes back to following the session.
+ * It runs on the plot column, so the axis held at the top pans as the rows do; d3-zoom takes an HTML element's extent as its
+ * client box (d3-zoom@3.0.0 src/zoom.js:18-28), the plot's width as useWidth measures it.
  */
-function useTimeView(svgRef: RefObject<SVGSVGElement>, width: number, anchor: number, trace: Trace): TimeView {
+function useTimeView(plotRef: RefObject<HTMLDivElement>, width: number, anchor: number, trace: Trace): TimeView {
   const [transform, setTransform] = useState<ZoomTransform>(zoomIdentity);
-  const behavior = useRef<ZoomBehavior<SVGSVGElement, unknown> | null>(null);
+  const behavior = useRef<ZoomBehavior<HTMLDivElement, unknown> | null>(null);
   const following = useRef(true);
 
   useLayoutEffect(() => {
-    const svg = svgRef.current;
-    if (!svg) return undefined;
-    const z = zoom<SVGSVGElement, unknown>()
+    const el = plotRef.current;
+    if (!el) return undefined;
+    const z = zoom<HTMLDivElement, unknown>()
       .scaleExtent([K_MIN, K_MAX])
       .filter((e: Event) => (e.type === "wheel" ? (e as WheelEvent).ctrlKey || (e as WheelEvent).metaKey : !(e as MouseEvent).ctrlKey && !(e as MouseEvent).button))
       .constrain((t) => zoomIdentity.translate(t.x, 0).scale(t.k))
       .clickDistance(CLICK_PX)
-      .on("zoom", (e: D3ZoomEvent<SVGSVGElement, unknown>) => {
+      .on("zoom", (e: D3ZoomEvent<HTMLDivElement, unknown>) => {
         if (e.sourceEvent) following.current = false;
         setTransform(e.transform);
       });
-    const sel = select(svg).call(z);
+    const sel = select(el).call(z);
     // A sideways scroll (or Shift with the wheel) pans; an upright one is left to the page.
     sel.on(
       "wheel.pan",
@@ -101,9 +108,9 @@ function useTimeView(svgRef: RefObject<SVGSVGElement>, width: number, anchor: nu
         const sideways = e.shiftKey ? e.deltaY || e.deltaX : Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : 0;
         if (sideways === 0) return;
         e.preventDefault();
-        const px = sideways * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? svg.clientWidth : 1);
+        const px = sideways * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.clientWidth : 1);
         following.current = false;
-        z.translateBy(sel, -px / zoomTransform(svg).k, 0);
+        z.translateBy(sel, -px / zoomTransform(el).k, 0);
       },
       { passive: false },
     );
@@ -112,14 +119,14 @@ function useTimeView(svgRef: RefObject<SVGSVGElement>, width: number, anchor: nu
       sel.on(".zoom", null).on("wheel.pan", null);
       behavior.current = null;
     };
-  }, [svgRef]);
+  }, [plotRef]);
 
   const apply = useCallback(
     (k: number, x: number) => {
-      const svg = svgRef.current;
-      if (svg && behavior.current) behavior.current.transform(select(svg), zoomIdentity.translate(x, 0).scale(k));
+      const el = plotRef.current;
+      if (el && behavior.current) behavior.current.transform(select(el), zoomIdentity.translate(x, 0).scale(k));
     },
-    [svgRef],
+    [plotRef],
   );
   const { t0, t1 } = trace;
   const end = trace.rows[0]?.end ?? t1;
@@ -142,10 +149,10 @@ function useTimeView(svgRef: RefObject<SVGSVGElement>, width: number, anchor: nu
     from: anchor - transform.x / k,
     to: anchor + (width - transform.x) / k,
     zoomBy: (factor) => {
-      const svg = svgRef.current;
-      if (!svg || !behavior.current) return;
+      const el = plotRef.current;
+      if (!el || !behavior.current) return;
       following.current = false;
-      behavior.current.scaleBy(select(svg), factor);
+      behavior.current.scaleBy(select(el), factor);
     },
     fit: () => {
       following.current = true;
@@ -487,6 +494,36 @@ function Stations({ rows, ends }: { rows: readonly TraceRow[]; ends: readonly nu
   );
 }
 
+/** The axis's ticks, computed once a render (TraceDrawing) for the axis and the rows' grid alike, so both share one scale. */
+type Ticks = ReturnType<typeof axisTicks>;
+
+/**
+ * The axis band, held at the top of the page: the clock times in view (they follow the zoom), each with its stub down to the
+ * rule, the rule, and while the session is live the now line's stub.
+ */
+function Axis({ ticks, x, width, nowX }: { ticks: Ticks; x: X; width: number; nowX: number | null }) {
+  return (
+    <>
+      {ticks.map((tk) => {
+        const tx = x(tk.t);
+        const fits = tx + 4 + tk.label.length * TICK_CH <= width;
+        return (
+          <g key={tk.t}>
+            <line className="sv-grid" x1={tx} x2={tx} y1={AXIS_H - 4} y2={AXIS_H} />
+            {fits ? (
+              <text className="sv-tick" x={tx + 4} y={AXIS_H / 2}>
+                {tk.label}
+              </text>
+            ) : null}
+          </g>
+        );
+      })}
+      <line className="sv-axis-rule" x1="0" x2={width} y1={AXIS_H - 0.5} y2={AXIS_H - 0.5} />
+      {nowX !== null ? <line className="sv-now" x1={nowX} x2={nowX} y1={AXIS_H - 4} y2={AXIS_H} /> : null}
+    </>
+  );
+}
+
 interface PlotProps {
   trace: Trace;
   /** The marks as drawn, and each line's end, at the view's scale (the legend reads the same marks). */
@@ -494,7 +531,9 @@ interface PlotProps {
   ends: readonly number[];
   view: TimeView;
   width: number;
-  now: number;
+  ticks: Ticks;
+  /** Where now is, while the session is live and now is in view. */
+  nowX: number | null;
   selected: string | null;
   flash: string | null;
   /** The row under the pointer or the keyboard, which raises the links at it. */
@@ -507,36 +546,21 @@ interface PlotProps {
 const layerOf = (d: Drawn) => (d.m.kind === "fail" ? 2 : d.m.kind === "ask" ? 1 : 0);
 
 /**
- * The plot: the axis band with the clock times in view (they follow the zoom) and their grid lines, a band per row that opens
- * its agent, the lines, the marks that may merge, the stations, the asks and the failures, and, while the session is live, a
- * rule at now.
+ * The rows under the axis: the grid lines of the axis's ticks, a band per row that opens its agent, the lines, the marks that
+ * may merge, the stations, the asks and the failures, and, while the session is live, a rule at now.
  */
-function Plot({ trace, drawn, ends, view, width, now, selected, flash, hot, onHot, onRow }: PlotProps) {
+function Plot({ trace, drawn, ends, view, width, ticks, nowX, selected, flash, hot, onHot, onRow }: PlotProps) {
   const { rows } = trace;
   const { x } = view;
-  const height = AXIS_H + TOP + rows.length * PITCH;
+  const height = TOP + rows.length * PITCH;
   const lit = (row: number) => rows[row]!.id === hot || rows[row]!.id === selected;
   const layer = (n: number) => <Marks drawn={drawn.filter((d) => layerOf(d) === n)} rows={rows} lit={lit} onRow={onRow} />;
-  const ticks = axisTicks(view.from, view.to, width);
-  const nowX = trace.live ? x(now) : null;
   return (
     <>
-      {ticks.map((tk) => {
-        const tx = x(tk.t);
-        const fits = tx + 4 + tk.label.length * TICK_CH <= width;
-        return (
-          <g key={tk.t}>
-            <line className="sv-grid" x1={tx} x2={tx} y1={AXIS_H - 4} y2={height} />
-            {fits ? (
-              <text className="sv-tick" x={tx + 4} y={AXIS_H / 2}>
-                {tk.label}
-              </text>
-            ) : null}
-          </g>
-        );
-      })}
-      <line className="sv-axis-rule" x1="0" x2={width} y1={AXIS_H - 0.5} y2={AXIS_H - 0.5} />
-      <g transform={`translate(0 ${AXIS_H + TOP})`}>
+      {ticks.map((tk) => (
+        <line key={tk.t} className="sv-grid" x1={x(tk.t)} x2={x(tk.t)} y1={0} y2={height} />
+      ))}
+      <g transform={`translate(0 ${TOP})`}>
         {rows.map((r, i) => {
           const cls = ["sv-band", r.agent ? "opens" : null, selected === r.id ? "on" : null, flash === r.id ? "flash" : null].filter(Boolean).join(" ");
           return (
@@ -559,7 +583,7 @@ function Plot({ trace, drawn, ends, view, width, now, selected, flash, hot, onHo
         {layer(1)}
         {layer(2)}
       </g>
-      {nowX !== null && nowX >= 0 && nowX <= width ? <line className="sv-now" x1={nowX} x2={nowX} y1={AXIS_H - 4} y2={height} /> : null}
+      {nowX !== null ? <line className="sv-now" x1={nowX} x2={nowX} y1={0} y2={height} /> : null}
     </>
   );
 }
@@ -657,8 +681,7 @@ interface DrawingProps {
 /** The time-axis drawing: one toolbar row (the switch, the view's controls, the order), the legend under it, then the loops down the left and their lines on the shared axis. */
 function TraceDrawing({ trace, anchor, now, selected, flash, onAgent, lead, order }: DrawingProps) {
   const [plotRef, width] = useWidth<HTMLDivElement>();
-  const svgRef = useRef<SVGSVGElement>(null);
-  const view = useTimeView(svgRef, width, anchor, trace);
+  const view = useTimeView(plotRef, width, anchor, trace);
   const flashRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (flash) flashRef.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
@@ -666,10 +689,13 @@ function TraceDrawing({ trace, anchor, now, selected, flash, onAgent, lead, orde
   const [hot, setHot] = useState<string | null>(null);
   const onHot = useCallback((id: string, on: boolean) => setHot((was) => (on ? id : was === id ? null : was)), []);
   const { rows, marks } = trace;
-  const height = AXIS_H + TOP + rows.length * PITCH;
+  const height = TOP + rows.length * PITCH;
   // Where the marks fall at this scale, merged where they would overprint; the plot draws them and the legend names them.
   const ends = rows.map((r) => Math.max(view.x(r.start), view.x(r.end)));
   const drawn = width > 0 ? drawnMarks(marks, rows, view.x, ends) : [];
+  const ticks = axisTicks(view.from, view.to, width);
+  const liveX = trace.live ? view.x(now) : null;
+  const nowX = liveX !== null && liveX >= 0 && liveX <= width ? liveX : null;
   const onRow = (i: number) => {
     const r = rows[i];
     if (r?.agent) onAgent(r.id);
@@ -741,8 +767,13 @@ function TraceDrawing({ trace, anchor, now, selected, flash, onAgent, lead, orde
           </ol>
         </div>
         <div className="sv-tl-plot" ref={plotRef} aria-hidden="true">
-          <svg ref={svgRef} className="sv-plot" width={width} height={height} viewBox={width > 0 ? `0 0 ${width} ${height}` : undefined} focusable="false">
-            {width > 0 ? <Plot trace={trace} drawn={drawn} ends={ends} view={view} width={width} now={now} selected={selected} flash={flash} hot={hot} onHot={onHot} onRow={onRow} /> : null}
+          <div className="sv-tl-axis">
+            <svg className="sv-plot" width={width} height={AXIS_H} viewBox={width > 0 ? `0 0 ${width} ${AXIS_H}` : undefined} focusable="false">
+              {width > 0 ? <Axis ticks={ticks} x={view.x} width={width} nowX={nowX} /> : null}
+            </svg>
+          </div>
+          <svg className="sv-plot" width={width} height={height} viewBox={width > 0 ? `0 0 ${width} ${height}` : undefined} focusable="false">
+            {width > 0 ? <Plot trace={trace} drawn={drawn} ends={ends} view={view} width={width} ticks={ticks} nowX={nowX} selected={selected} flash={flash} hot={hot} onHot={onHot} onRow={onRow} /> : null}
           </svg>
         </div>
       </div>

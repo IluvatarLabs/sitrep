@@ -1,12 +1,12 @@
 {
   "name": "sitrep-reporter",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Reports this Claude Code session (model, effort, plan, agents, context, git, failures, and a record of its turns and tool calls) to a SITREP server, and takes answers sent from it.",
   "userConfig": {
     "serverUrl": {
       "type": "string",
       "title": "SITREP server URL",
-      "description": "Where the reporter posts session reports.",
+      "description": "Where the reporter posts session reports, with no trailing slash; its agent tools are at <this URL>/api/fleet/mcp.",
       "default": "http://127.0.0.1:7487"
     },
     "token": {

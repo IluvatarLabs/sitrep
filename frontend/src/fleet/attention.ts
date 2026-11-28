@@ -4,13 +4,13 @@
 // window at 90 % or more. Browsers allow the Notification API only in a secure context (HTTPS or localhost), so elsewhere the
 // setting says why it is unavailable.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { noticeWhere } from "../../../server/src/fleet/protocol";
 import { hashFor } from "../route";
 import { providerInfo } from "./provider";
 import { readJson, writeJson } from "./storage";
 import { needsYou } from "./states";
 import type { MachineView, SessionView } from "./types";
 import { limitLabel, limitLevel, staleWords } from "./limits";
-import { dotsText } from "./ui/Dots";
 import { loopName } from "./views/now/queue";
 
 const STORE_KEY = "notify";
@@ -92,7 +92,8 @@ function conditions(sessions: Record<string, SessionView>, machines: readonly Ma
   const out = new Map<string, Alert | null>();
   for (const s of Object.values(sessions)) {
     if (s.status === "done") continue;
-    const where = dotsText([s.project, s.machine.name]);
+    // The project and machine, as the pushed notice says them (protocol noticeWhere).
+    const where = noticeWhere(s);
     const flag = (key: string, on: boolean, title: string) => {
       out.set(key, on ? { key, title, body: `${s.name}\n${where}`, sessionId: s.id } : null);
     };
@@ -129,16 +130,20 @@ export function useNotifications(on: boolean, ready: boolean, sessions: Record<s
     if (!before || !on || typeof Notification === "undefined" || Notification.permission !== "granted") return;
     for (const alert of now.values()) {
       if (!alert || before.get(alert.key)) continue;
+      const id = alert.sessionId;
       try {
         const n = new Notification(alert.title, { body: alert.body, tag: alert.key });
-        const id = alert.sessionId;
         n.onclick = () => {
           window.focus();
           if (id) window.location.hash = hashFor("session", id);
           n.close();
         };
       } catch {
-        // Some browsers allow notifications only from a service worker: the title count still works.
+        // Chrome on Android allows notices only from a service worker (the constructor always throws there): shown through
+        // the worker's registration, whose tap (public/sw.js notificationclick) opens the page as onclick does.
+        // With none (plain HTTP has none) the notice is dropped; the title count still works.
+        const data = { url: id ? `/${hashFor("session", id)}` : "/" };
+        if ("serviceWorker" in navigator) void navigator.serviceWorker.getRegistration().then((r) => r?.showNotification(alert.title, { body: alert.body, tag: alert.key, data }));
       }
     }
   }, [on, ready, sessions, machines]);

@@ -2,17 +2,19 @@
 // call summaries. Nothing leaves the machine unredacted or longer than its limit.
 import path from 'node:path';
 import { redact as redactNarrow, redactFreeText } from '../plugin/hooks/redact.mjs';
-import type { Fleet, Loop, Session, Thread } from './mapping.js';
+import type { Fleet, Session, Thread } from './mapping.js';
 import {
   reporterOf,
   type ActivityEvent,
   type AgentReport,
   type Ask,
+  type CaptureLevel,
   type MachineInfo,
   type ModelUsage,
   type Report,
   type RespondInfo,
   type RowText,
+  type TextPart,
   type TraceRow,
 } from '../../server/src/fleet/protocol.js';
 
@@ -123,6 +125,13 @@ const KEPT_TEXT = 20_000;
  */
 export const rawText = (text: string): string => text.slice(0, KEPT_TEXT + 1);
 
+/** A row's text parts at full capture, raw until a report takes the row (keptRow); none at any other capture. */
+export function rawOf(capture: CaptureLevel, parts: Partial<Record<TextPart, string | undefined>>): { raw?: RowText } {
+  if (capture !== 'full') return {};
+  const raw: RowText = Object.fromEntries(Object.entries(parts).flatMap(([part, v]) => (v ? [[part, rawText(v)]] : [])));
+  return Object.keys(raw).length ? { raw } : {};
+}
+
 /** Two raw parts of one text (a turn's prompts, a response's messages), one after the other. */
 export const joinRaw = (was: string | undefined, text: string): string => rawText(was ? `${was}\n\n${text}` : text);
 
@@ -131,7 +140,7 @@ export const joinRaw = (was: string | undefined, text: string): string => rawTex
  * rules (clipFreeText's), and cut at KEPT_TEXT characters with the note the Claude reporter puts after a cut command
  * (mod/claude-reporter/hooks/activityDetail.ts toolEntry).
  */
-function keptText(raw: string): string {
+export function keptText(raw: string): string {
   const text = redactFreeText(rawCut(raw, KEPT_TEXT).replace(ANSI, ' '));
   return raw.length > KEPT_TEXT || text.length > KEPT_TEXT ? `${text.slice(0, KEPT_TEXT)}\n\n[cut off at 20,000 characters]` : text;
 }
@@ -203,7 +212,7 @@ const usage = (fleet: Fleet, threads: readonly Thread[]): ModelUsage[] =>
   fleet.usageOf(threads).slice(0, MOST.usageRows).map((r) => ({ ...r, model: clip(r.model, 120) }));
 
 /** Calls per tool as the report's plain object: built with fromEntries, so every name is an own key, `__proto__` included. */
-const toolCounts = (loop: Loop): Record<string, number> => Object.fromEntries([...loop.toolCounts].map(([tool, n]) => [clip(tool, 120), n]));
+export const countsByTool = (counts: ReadonlyMap<string, number>): Record<string, number> => Object.fromEntries([...counts].map(([tool, n]) => [clip(tool, 120), n]));
 
 function agentReport(fleet: Fleet, session: Session, t: Thread, hooksActive: boolean, usageReady: boolean): AgentReport {
   const loop = fleet.loopOf(t);
@@ -229,7 +238,7 @@ function agentReport(fleet: Fleet, session: Session, t: Thread, hooksActive: boo
     skills: [],
     lastTool: loop.lastTool ? clip(loop.lastTool, 120) : null,
     toolCalls: loop.toolCalls,
-    toolCounts: toolCounts(loop),
+    toolCounts: countsByTool(loop.toolCounts),
     blowouts: hooksActive ? t.blowouts : null,
     toolFailures: fleet.toolFailuresOf(t),
     steps: { done: t.responses.size, total: null },
@@ -305,7 +314,7 @@ export function buildReport(fleet: Fleet, session: Session, events: readonly Act
         skills: [],
         lastTool: loop.lastTool ? clip(loop.lastTool, 120) : null,
         toolCalls: loop.toolCalls,
-        toolCounts: toolCounts(loop),
+        toolCounts: countsByTool(loop.toolCounts),
         steps: { done: root.responses.size, total: null },
       },
       files: session.files,

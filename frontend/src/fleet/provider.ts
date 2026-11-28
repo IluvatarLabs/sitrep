@@ -2,7 +2,7 @@
 // the console knows have their own; any other name the server accepts (Hermes first) is shown by that name, with our generic
 // monitor glyph, never as Claude or Codex.
 import type { ComponentType } from "react";
-import { isKnownProvider } from "../../../server/src/fleet/protocol";
+import { isHeadlessSurface, isKnownProvider } from "../../../server/src/fleet/protocol";
 import { IconMachine, LogoClaude, LogoOpenAI } from "./components/Icons";
 import type { Provider, ProviderName } from "./types";
 
@@ -54,5 +54,5 @@ export function surfaceLabel(surface: string | null): string | null {
   return SURFACE.has(value) ? (SURFACE.get(value) ?? null) : value;
 }
 
-/** A run nobody can answer by its surface: `claude -p` and the SDK (`headless`), `codex exec` (`codex_exec`). */
-export const isHeadlessSurface = (surface: string | null): boolean => SURFACE.get(surface?.trim() ?? "") === "headless";
+/** A run nobody can answer by its surface (`headless`, `codex_exec`, labelled "headless" above): protocol.ts's test. */
+export { isHeadlessSurface };

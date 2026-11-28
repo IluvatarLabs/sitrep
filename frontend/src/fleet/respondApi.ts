@@ -1,7 +1,7 @@
-// The browser's requests that change something: signing in and out, reading and answering an ask, a message or command, and
-// the signed-in owner's admin actions. Each carries the cross-site header and the sign-in cookie, an HttpOnly cookie
-// the page never sees; the secret typed into the form is sent once and never kept.
-import { ADMIN_BASE, type Claim, type EditableSettings, type Feedback, type IssueView, type SettingsBody } from "../../../server/src/fleet/protocol";
+// The browser's requests that change something: signing in and out, reading and answering an ask, a message or command, this
+// browser's push notices, and the signed-in owner's admin actions. Each carries the cross-site header and the sign-in cookie,
+// an HttpOnly cookie the page never sees; the secret typed into the form is sent once and never kept.
+import { ADMIN_BASE, type Claim, type EditableSettings, type Feedback, type IssueView, type PushKeyReply, type SettingsBody } from "../../../server/src/fleet/protocol";
 import type { AskDetail, DashboardCommand, RespondMe } from "./types";
 
 /** A header a page on another site cannot send without a preflight; every change carries it. */
@@ -53,6 +53,11 @@ export const respondApi = {
   answer: (sessionId: string, askId: string, body: Record<string, unknown>) => send<{ ok: true; deliveryId: string }>("POST", `${askUrl(sessionId, askId)}/answer`, body),
   message: (sessionId: string, body: { text: string } | { command: DashboardCommand }) => send<{ ok: true; deliveryId: string; queued: boolean }>("POST", `${sessionUrl(sessionId)}/messages`, body),
   discard: (deliveryId: string) => send<{ ok: true }>("DELETE", `${RESPOND}/deliveries/${enc(deliveryId)}`),
+  /** The server's VAPID public key (open to anyone), which this browser subscribes with. */
+  pushKey: () => send<PushKeyReply>("GET", `${RESPOND}/push`),
+  /** This browser's subscription as `PushSubscription.toJSON()` gives it, kept under this sign-in (protocol PushSubscriptionBody). */
+  pushOn: (subscription: PushSubscriptionJSON) => send<{ ok: true }>("POST", `${RESPOND}/push`, subscription),
+  pushOff: (endpoint: string) => send<{ ok: true }>("DELETE", `${RESPOND}/push`, { endpoint }),
 };
 
 export type RespondApi = typeof respondApi;

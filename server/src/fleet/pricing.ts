@@ -4,7 +4,7 @@
 // alias under its family's current model; a model with no row has no price: its cost is unknown, never $0, and never an older
 // model's. Every figure is an estimate, never a bill.
 import { readFileSync } from 'node:fs';
-import type { ModelPriceSet, ModelUsage, PriceRowView, SettingsBody, UsageTokens } from './protocol.js';
+import { isClaude, type ModelPriceSet, type ModelUsage, type PriceRowView, type ServiceTier, type SettingsBody, type UsageTokens } from './protocol.js';
 
 /** The most one price may be, USD per million tokens: it catches a typo, not a real price. */
 export const MAX_PRICE = 1000;
@@ -23,7 +23,16 @@ export interface ModelPrice {
   long?: ModelPriceSet;
   /** The prices of a request made in Claude's fast mode (the `fast` tier); only the models that have a fast mode. */
   fast?: ModelPriceSet;
+  /** The prices at each service tier the row has them for (ModelUsage.serviceTier): its set, and its long set when it has one. */
+  tiers?: Partial<Record<ServiceTier, { std: ModelPriceSet; long?: ModelPriceSet }>>;
 }
+
+/**
+ * The service tiers LiteLLM's table prices in columns of their own (`input_cost_per_token_<tier>`, its `utils.py:96-104`), each
+ * with the word Settings names it by: priority is OpenAI's fast mode, as OpenAI and Codex name it now.
+ */
+const TIER_WORDS = { priority: 'fast', flex: 'flex', ultrafast: 'ultrafast' } as const satisfies Partial<Record<ServiceTier, string>>;
+const PRICED_TIERS = Object.keys(TIER_WORDS) as (keyof typeof TIER_WORDS)[];
 
 /** Where a start's price table came from (Settings). */
 export type PriceSource = Omit<SettingsBody['prices'], 'rows'>;
@@ -37,9 +46,6 @@ const ALIASES: Readonly<Record<string, string>> = {
   fable: 'claude-fable-5-1',
   mythos: 'claude-mythos-5-1',
 };
-
-/** A Claude model: a bare alias, or an id with `claude` in it (as `family()` reads it). */
-const isClaude = (id: string): boolean => id.includes('claude') || /^(opus|sonnet|haiku|fable|mythos|opusplan)(\[[^\]]*\])?$/.test(id);
 
 /** The reporters' long tier, by LiteLLM's name for the same line: Claude's prompt over 100K tokens, Codex's input over 272K. */
 const longSuffix = (id: string): string => (isClaude(id) ? '_above_100k_tokens' : '_above_272k_tokens');
@@ -77,6 +83,11 @@ const tidy = (n: number): number => Number(n.toPrecision(12));
  * or `_above_12hr` (OpenAI's 12-hour write). A model with a fast mode carries LiteLLM's multiple for it
  * (`provider_specific_entry.fast`), which LiteLLM applies to a fast request's whole cost, cache reads and writes included
  * (its `llms/anthropic/cost_calculation.py`); the fast prices here are the standard ones times it.
+ *
+ * A service tier's prices are LiteLLM's (`utils.py:287-305,754-883`, the fallback `:926-964`): a row has them when it has
+ * `input_cost_per_token_<tier>`; each price is the first column present of `<field>_<tier>`, `<field>`, and each of its long set
+ * the first of `<field><long>_<tier>`, `<field><long>`, `<field>_<tier>`, `<field>`, a set the row has when it has a long set or
+ * `input_cost_per_token<long>_<tier>`. A cache price none of them gives is as above.
  */
 function litellmRow(id: string, e: Record<string, unknown>): ModelPrice | null {
   const rate = (field: string): number | null => {
@@ -84,27 +95,46 @@ function litellmRow(id: string, e: Record<string, unknown>): ModelPrice | null {
     return typeof v === 'number' && Number.isFinite(v) ? tidy(v * 1e6) : null;
   };
   const claude = isClaude(id);
-  const set = (suffix: string): ModelPriceSet | null => {
-    const input = rate(`input_cost_per_token${suffix}`);
-    const output = rate(`output_cost_per_token${suffix}`);
+  // Each price is the first column present of its field with each suffix in turn.
+  const set = (suffixes: readonly string[]): ModelPriceSet | null => {
+    const first = (...fields: string[]): number | null => {
+      for (const suffix of suffixes) {
+        for (const field of fields) {
+          const price = rate(`${field}${suffix}`);
+          if (price !== null) return price;
+        }
+      }
+      return null;
+    };
+    const input = first('input_cost_per_token');
+    const output = first('output_cost_per_token');
     if (input === null || output === null) return null;
     const unlisted = (claudeTimesInput: number): number => (claude ? tidy(input * claudeTimesInput) : input);
     const write = 'cache_creation_input_token_cost';
     const prices = {
       input,
       output,
-      cacheRead: rate(`cache_read_input_token_cost${suffix}`) ?? unlisted(0.1),
-      cacheWrite: rate(`${write}${suffix}`) ?? unlisted(1.25),
-      cacheWrite1h: rate(`${write}_above_1hr${suffix}`) ?? rate(`${write}_above_12hr${suffix}`) ?? unlisted(2),
+      cacheRead: first('cache_read_input_token_cost') ?? unlisted(0.1),
+      cacheWrite: first(write) ?? unlisted(1.25),
+      cacheWrite1h: first(`${write}_above_1hr`, `${write}_above_12hr`) ?? unlisted(2),
     };
     return priceFault(prices) === null ? prices : null;
   };
-  const std = set('');
+  const std = set(['']);
   if (std === null) return null;
-  const long = set(longSuffix(id));
+  const longer = longSuffix(id);
+  const long = set([longer]);
   const times = (e.provider_specific_entry as { fast?: unknown } | null | undefined)?.fast;
   const fast = typeof times === 'number' && Number.isFinite(times) && times > 0 ? (Object.fromEntries(PRICE_FIELDS.map((field) => [field, tidy(std[field] * times)])) as unknown as ModelPriceSet) : null;
-  return { label: id, std, ...(long ? { long } : {}), ...(fast && priceFault(fast) === null ? { fast } : {}) };
+  const tiers = Object.fromEntries(
+    PRICED_TIERS.flatMap((tier) => {
+      const own = rate(`input_cost_per_token_${tier}`) === null ? null : set([`_${tier}`, '']);
+      if (own === null) return [];
+      const ownLong = long || rate(`input_cost_per_token${longer}_${tier}`) !== null ? set([`${longer}_${tier}`, longer, `_${tier}`, '']) : null;
+      return [[tier, { std: own, ...(ownLong ? { long: ownLong } : {}) }]];
+    }),
+  );
+  return { label: id, std, ...(long ? { long } : {}), ...(fast && priceFault(fast) === null ? { fast } : {}), ...(Object.keys(tiers).length > 0 ? { tiers } : {}) };
 }
 
 /**
@@ -186,32 +216,45 @@ export class Pricing {
     return key !== undefined && Object.hasOwn(this.table, key) ? this.table[key]! : null;
   }
 
-  /** The rows that price `models`, one per model, in its order, each with its long and fast prices and when they apply; unpriced models are left out. */
+  /**
+   * The rows that price `models`, one per model, in its order, each with its long and fast prices and when they apply, and its
+   * service tiers' sets, each tier's long set after it ("in fast mode", "in fast mode, over 272K input tokens", "in flex mode", …);
+   * unpriced models are left out.
+   */
   rowsFor(models: readonly string[]): PriceRowView[] {
     return models.flatMap((model) => {
       const row = this.rowFor(model);
       if (!row) return [];
       const when = isClaude(keyOf(model)) ? 'over 100K prompt tokens' : 'over 272K input tokens';
-      return [{ model, label: row.label, std: row.std, ...(row.long ? { long: { when, prices: row.long } } : {}), ...(row.fast ? { fast: { when: 'in fast mode', prices: row.fast } } : {}) }];
+      const tiers = PRICED_TIERS.flatMap((tier) => {
+        const prices = row.tiers?.[tier];
+        const mode = `in ${TIER_WORDS[tier]} mode`;
+        return prices ? [{ when: mode, prices: prices.std }, ...(prices.long ? [{ when: `${mode}, ${when}`, prices: prices.long }] : [])] : [];
+      });
+      return [{ model, label: row.label, std: row.std, ...(row.long ? { long: { when, prices: row.long } } : {}), ...(row.fast ? { fast: { when: 'in fast mode', prices: row.fast } } : {}), ...(tiers.length > 0 ? { tiers } : {}) }];
     });
   }
 
   /**
-   * Estimated USD for per-model usage: tokens × price / 1e6, summed. A tier the model has no price for is priced at `std`. A
-   * model with no row adds nothing, so the rest of a mixed session is still priced; null only when every model that used tokens
-   * is unpriced. A model with no tokens is skipped.
+   * Estimated USD for per-model usage: tokens × price / 1e6, summed. A row of a service tier the model has prices for is priced
+   * at that tier's set, or its long set for a long row when the model has one (LiteLLM: no threshold of its own, `utils.py:781-802`);
+   * any other row at its tier's prices, and a tier the model has no price for at `std`. A model with no row adds nothing, so the
+   * rest of a mixed session is still priced; null only when every model that used tokens is unpriced. A model with no tokens is
+   * skipped.
    */
   costOf(usage: ModelUsage[]): number | null {
     let total = 0;
     let priced = false;
     let unpriced = false;
-    for (const { model, tier, tokens } of usage) {
+    for (const { model, tier, serviceTier, tokens } of usage) {
       if (!PRICE_FIELDS.some((field) => tokens[field])) continue;
       const row = this.rowFor(model);
       if (row === null) unpriced = true;
       else {
         priced = true;
-        total += usdAt(tokens, (tier === 'std' ? undefined : row[tier]) ?? row.std);
+        // A Claude fast-mode row has no service tier; `standard` and `unrecorded` have no prices of their own.
+        const atTier = tier === 'fast' || serviceTier === undefined ? undefined : row.tiers?.[serviceTier];
+        total += usdAt(tokens, atTier ? ((tier === 'long' ? atTier.long : undefined) ?? atTier.std) : ((tier === 'std' ? undefined : row[tier]) ?? row.std));
       }
     }
     return unpriced && !priced ? null : total;

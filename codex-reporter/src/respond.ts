@@ -1,7 +1,7 @@
 // Responding to daemon-hosted Codex threads from the dashboard, on the server's respond routes and with the
 // Claude reporter's mechanics: announce an ask (PUT), wait for its answer on the held request (GET …/answer?wait=20), close it
-// with `terminal` when the terminal answers first, and post what became of every delivery. Messages and /compact arrive in
-// report replies.
+// with `terminal` when the terminal answers first, and post what became of every delivery — that server half through asks.ts
+// (AskChannel), shared with opencode-reporter. Messages and /compact arrive in report replies.
 //
 // The daemon is told nothing except the exact answer the dashboard gave to an open ask (`daemon.answer`), an owner's
 // message (`turn/start`; an answer to an async question is one, steered with `turn/steer` into the turn that runs) or
@@ -9,7 +9,8 @@
 // waiting flag, when a reply turns responding on, or to deliver a message, an answer or `/compact` — only if it is loaded and
 // known not to be ephemeral, and is left once the request resolves or the command was accepted.
 import { setTimeout as sleep } from 'node:timers/promises';
-import { acceptsFor, RESPOND_LIMITS, sessionKey, type Ask, type AskQuestion, type Delivery, type DeliveryResult, type RespondInfo, type RespondKind, type RespondLevel, type RespondLimit } from '../../server/src/fleet/protocol.js';
+import { acceptsFor, RESPOND_LIMITS, type Ask, type AskQuestion, type Delivery, type RespondInfo, type RespondKind, type RespondLevel, type RespondLimit } from '../../server/src/fleet/protocol.js';
+import { ACTED_KEPT, block, oneLine, toolInput, type AskChannel } from './asks.js';
 import type {
   CommandExecutionRequestApprovalParams,
   FileChangeRequestApprovalParams,
@@ -23,12 +24,10 @@ import type {
 import type { Daemon } from './daemon.js';
 import type { Fleet, Session, Thread } from './mapping.js';
 import { REPLY_CLOSE, REPLY_OPEN, type AsyncQuestion } from './sessionFiles.js';
-import { clip, clipFreeText, redact } from './report.js';
-import { isDelivery, retryDelay, serverCall, type HttpResult, type Transport } from './transport.js';
+import { clip, clipFreeText } from './report.js';
+import type { Transport } from './transport.js';
 
 const L = RESPOND_LIMITS;
-const OUTBOX_MAX = 50;
-const ACTED_KEPT = 100;
 /** A rejoin that brings no request this reporter maps is left after this long, so no subscription lingers. */
 const LEAVE_EMPTY_MS = 5000;
 /** How long a file approval waits for our hook's paths: the async PreToolUse hook can land just after the request. */
@@ -45,57 +44,6 @@ const ORIGINATOR_LIMIT: ReadonlyMap<string, RespondLimit> = new Map([
   ['Codex Desktop', 'desktop-app'],
   ['codex_exec', 'not-interactive'],
 ]);
-
-/** An ask's route under its session's. */
-const askPath = (a: { ask: Ask }) => `/asks/${encodeURIComponent(a.ask.id)}`;
-
-/** What a cut text ends with, worded as the Claude reporter words it: "[cut off at 40,000 characters]". */
-const cutMark = (max: number) => `[cut off at ${max.toLocaleString('en-US')} characters]`;
-
-/** `text` if it fits in `max` characters, else its first `max` followed by `marker`. */
-const fit = (text: string, max: number, marker = '') => (text.length <= max ? text : text.slice(0, max) + marker);
-
-/** A block of an ask (a question, an option's description): redacted, line breaks kept (CRLF as LF), a cut one marked as cut. */
-const block = (v: unknown, max: number) => fit(redact(String(v ?? '').replace(/\r\n?/g, '\n')), max, `\n\n${cutMark(max)}`);
-
-/** A one-line field of an ask (a header, a label): redacted, whitespace folded to single spaces, cut without a marker. */
-const oneLine = (v: unknown, max: number) => fit(redact(String(v ?? '').replace(/\s+/g, ' ').trim()), max);
-
-/** How deep, and how many array items, a tool's arguments are shown before the rest is left out. */
-const INPUT_DEPTH = 6;
-const INPUT_ITEMS = 50;
-
-/**
- * A tool's arguments as an ask shows them: every string redacted (a file approval's `patch` line by line, so no rule reaches
- * across a line break and each line of the diff is judged on its own) and held to RESPOND_LIMITS.toolInput, nesting and arrays
- * bounded, the whole held to the same limit as JSON. `cut` says the owner is not seeing the request exactly as made — something
- * was left out or redacted — and an answer may only be to what was shown (the cut rule).
- */
-export function toolInput(input: Record<string, unknown>): { input: Record<string, unknown>; cut: boolean } {
-  const max = L.toolInput;
-  let altered = false;
-  const shown = (v: unknown, depth: number, key = ''): unknown => {
-    if (typeof v === 'string') {
-      const clean = depth === 1 && key === 'patch' ? v.split('\n').map((line) => redact(line)).join('\n') : redact(v);
-      altered ||= clean !== v || clean.length > max;
-      return fit(clean, max, ` ${cutMark(max)}`);
-    }
-    if (v === null || typeof v !== 'object') return v;
-    if (depth > INPUT_DEPTH) {
-      altered = true;
-      return '[cut off]';
-    }
-    if (Array.isArray(v)) {
-      altered ||= v.length > INPUT_ITEMS;
-      return v.slice(0, INPUT_ITEMS).map((item) => shown(item, depth + 1));
-    }
-    // fromEntries, not assignment, so a `__proto__` key stays a plain key.
-    return Object.fromEntries(Object.entries(v).map(([key, item]) => [key, shown(item, depth + 1, key)]));
-  };
-  const out = shown(input, 0) as Record<string, unknown>;
-  if (JSON.stringify(out).length > max) return { input: { note: 'The input is too long to show here.' }, cut: true };
-  return { input: out, cut: altered };
-}
 
 /** The id Codex gives one async question: `JSON.stringify([tool name, item id, index])` (tui/src/bottom_pane/async_questions/state.rs:21-23). */
 const asyncQuestionId = (callId: string, index: number) => JSON.stringify(['request_user_input_async', callId, index]);
@@ -208,17 +156,11 @@ interface Held {
   queued: boolean;
 }
 
-export interface Store {
-  acted: string[];
-  save(): void;
-}
-
 export class Responder {
   private readonly asks = new Map<string, OpenAsk>();
   private readonly natives = new Map<string, Native>();
   /** What a waiting thread waits on, for the session's wait note (`Shell(…)`, `Edit(…)`, or SECRET_NOTE). */
   readonly notes = new Map<string, string>();
-  private outbox: { sessionId: string; path: string; body: Record<string, unknown> }[] = [];
   private held: Held[] = [];
   private readonly joining = new Set<string>();
   /** Threads with a message or /compact being delivered now. */
@@ -233,14 +175,11 @@ export class Responder {
     private readonly daemon: Daemon,
     private readonly level: RespondLevel,
     private readonly activityFeed: boolean,
-    private readonly serverUrl: string,
-    private readonly token: string,
+    /** The server half of answering (asks.ts): announces, held answers, closes and results. */
+    private readonly channel: AskChannel,
     private readonly transportOf: (sessionId: string) => Transport | undefined,
-    private readonly store: Store,
     /** Reads the hook lines already in the spool (main.ts readHooks), so a file approval sees paths recorded just before it. */
     private readonly readSpool: () => void,
-    /** This machine's id; null while it cannot be read (main.ts readThisMachine). */
-    private readonly machineId: () => string | null,
   ) {}
 
   // ---- what the session takes ------------------------------------------------------------------------
@@ -485,7 +424,7 @@ export class Responder {
     const a = native.askId ? this.asks.get(native.askId) : undefined;
     if (a && !a.done && a.native === native) {
       this.finish(a);
-      if (a.announced) this.queueClose(a, native.blocking ? 'terminal' : 'closed');
+      if (a.announced) this.channel.close(a.sessionId, a.ask, native.blocking ? 'terminal' : 'closed');
     }
     this.fleet.session(this.fleet.thread(threadId).sessionId).dirty = true;
     void this.maybeLeave(threadId);
@@ -497,7 +436,7 @@ export class Responder {
     this.notes.clear();
     this.unanswerable.clear();
     for (const a of this.asks.values()) if (!a.done) this.finish(a);
-    for (const h of this.held.splice(0)) this.queueResult(h.sessionId, h.d.id, 'not-taken');
+    for (const h of this.held.splice(0)) this.channel.result(h.sessionId, h.d.id, 'not-taken');
   }
 
   private finish(a: OpenAsk): void {
@@ -507,68 +446,13 @@ export class Responder {
     if (s) s.dirty = true;
   }
 
-  // ---- the server side (the respond routes) --------------------------------------------------------------
+  // ---- the server side (the respond routes, through asks.ts) -----------------------------------------------
 
-  /**
-   * One call on `path` under the route of the session `sessionId` names, which takes its id there: that id at this machine's
-   * (sessionKey). Null when it could not be made: offline, or this machine's id not yet read, so asks, closes and results wait
-   * as the reports do.
-   */
-  private call(method: string, sessionId: string, path: string, body: unknown, timeoutMs: number): Promise<HttpResult | null> {
-    const machine = this.machineId();
-    if (machine === null) return Promise.resolve(null);
-    return serverCall(this.serverUrl, this.token, method, `/api/fleet/sessions/${encodeURIComponent(sessionKey(sessionId, machine))}${path}`, body, timeoutMs);
-  }
-
+  /** Announces the ask (AskChannel.announce); once the server has taken it, its end is posted as a close. */
   private async announce(a: OpenAsk): Promise<number> {
-    const res = await this.call('PUT', a.sessionId, askPath(a), a.ask, 15_000);
-    if (res?.status === 200) a.announced = true;
-    return res?.status ?? 0;
-  }
-
-  private queueOut(item: { sessionId: string; path: string; body: Record<string, unknown> }): void {
-    this.outbox = [...this.outbox, item].slice(-OUTBOX_MAX);
-  }
-
-  private queueResult(sessionId: string, deliveryId: string, result: DeliveryResult): void {
-    this.queueOut({ sessionId, path: `/deliveries/${encodeURIComponent(deliveryId)}/result`, body: { result, at: Date.now() } });
-  }
-
-  private queueClose(a: OpenAsk, outcome: 'terminal' | 'closed' | 'ended'): void {
-    this.queueOut({ sessionId: a.sessionId, path: `${askPath(a)}/close`, body: { outcome, at: Date.now() } });
-  }
-
-  /** Sends the queued closes and results, oldest first. A call that could not be made keeps the rest; any answer drops the item. */
-  async flushOutbox(): Promise<void> {
-    while (this.outbox.length) {
-      const item = this.outbox[0]!;
-      const res = await this.call('POST', item.sessionId, item.path, item.body, 15_000);
-      if (!res) return;
-      this.outbox.shift();
-    }
-  }
-
-  /** Notes a delivery as acted on, kept across restarts, so one handed over twice acts once. */
-  private markActed(id: string): boolean {
-    const acted = this.store.acted;
-    if (acted.includes(id)) return false;
-    acted.push(id);
-    while (acted.length > ACTED_KEPT) acted.shift();
-    this.store.save();
-    return true;
-  }
-
-  /** What the held answer request handed over: the delivery a 200 answer carries; null for any other answer or body. */
-  private deliveryOf(res: HttpResult | null): Delivery | null {
-    if (res?.status !== 200) return null;
-    let body: unknown;
-    try {
-      body = JSON.parse(res.text);
-    } catch {
-      return null;
-    }
-    const d = (body as { delivery?: unknown } | null)?.delivery;
-    return isDelivery(d) ? d : null;
+    const status = await this.channel.announce(a.sessionId, a.ask);
+    if (status === 200) a.announced = true;
+    return status;
   }
 
   /**
@@ -582,36 +466,12 @@ export class Responder {
   }
 
   /**
-   * The held-answer loop (the Claude reporter's pollAnswer) while the ask is open and the server takes answers — and, for a daemon
-   * request's ask, while its thread is joined (an async question ask has no request to join for).
+   * The held-answer loop (AskChannel.wait) while the ask is open and the server takes answers — and, for a daemon request's ask,
+   * while its thread is joined (an async question ask has no request to join for). An answer for it is sent if `wanted` (act).
    */
   private async waitForAnswer(a: OpenAsk): Promise<void> {
-    while (!a.done && this.responding(a.sessionId, a.kind) && (a.native === null || this.daemon.subscribed.has(a.threadId))) {
-      const res = await this.call('GET', a.sessionId, `${askPath(a)}/answer?wait=${L.holdSeconds}`, undefined, (L.holdSeconds + 10) * 1000);
-      if (a.done) {
-        const d = this.deliveryOf(res);
-        if (d && this.markActed(d.id)) this.queueResult(a.sessionId, d.id, 'closed');
-        return;
-      }
-      if (!res) {
-        await sleep(retryDelay(1));
-        continue;
-      }
-      if (res.status === 204) continue;
-      if (res.status === 404) {
-        if ((await this.announce(a)) !== 200) await sleep(retryDelay(2));
-        continue;
-      }
-      const d = this.deliveryOf(res);
-      if (!d) break;
-      if (!this.markActed(d.id)) {
-        await sleep(1000);
-        continue;
-      }
-      if (d.askId === a.ask.id && this.wanted(a, d) && this.act(a, d)) return;
-      this.queueResult(a.sessionId, d.id, 'refused');
-    }
-    if (!a.done) {
+    const open = () => this.responding(a.sessionId, a.kind) && (a.native === null || this.daemon.subscribed.has(a.threadId));
+    if (await this.channel.wait(a.sessionId, a, open, (d) => this.wanted(a, d) && this.act(a, d), () => this.announce(a))) {
       a.listening = false;
       const s = this.fleet.sessions.get(a.sessionId);
       if (s) s.dirty = true;
@@ -662,12 +522,12 @@ export class Responder {
       return true;
     }
     if (a.done || !a.native || !this.natives.has(String(a.native.rpcId))) {
-      this.queueResult(a.sessionId, d.id, 'closed');
+      this.channel.result(a.sessionId, d.id, 'closed');
       return true;
     }
     const sent = this.daemon.answer(a.native.rpcId, this.nativeAnswer(a, d));
     this.finish(a);
-    this.queueResult(a.sessionId, d.id, sent ? 'took' : 'not-taken');
+    this.channel.result(a.sessionId, d.id, sent ? 'took' : 'not-taken');
     return true;
   }
 
@@ -690,7 +550,7 @@ export class Responder {
         if (q.state !== 'open') {
           if (a?.reply && !a.done) {
             this.finish(a);
-            if (a.announced) this.queueClose(a, q.state === 'replied' ? 'terminal' : 'closed');
+            if (a.announced) this.channel.close(a.sessionId, a.ask, q.state === 'replied' ? 'terminal' : 'closed');
           }
           continue;
         }
@@ -728,7 +588,7 @@ export class Responder {
     let fallBack = false;
     this.acting.add(root.id);
     try {
-      if (!(await this.resumable(root))) return this.queueResult(sessionId, d.id, 'not-taken');
+      if (!(await this.resumable(root))) return this.channel.result(sessionId, d.id, 'not-taken');
       if (!this.daemon.subscribed.has(root.id)) await this.daemon.rejoin(root.id);
       try {
         await this.daemon.steerTurn(root.id, turnId, d.text ?? '');
@@ -737,10 +597,10 @@ export class Responder {
         if (actual === null || actual === turnId) throw err;
         await this.daemon.steerTurn(root.id, actual, d.text ?? '');
       }
-      this.queueResult(sessionId, d.id, 'took');
+      this.channel.result(sessionId, d.id, 'took');
     } catch (err) {
       if (steerFallsBack(err)) fallBack = true;
-      else this.queueResult(sessionId, d.id, 'not-taken');
+      else this.channel.result(sessionId, d.id, 'not-taken');
     } finally {
       this.acting.delete(root.id);
       void this.maybeLeave(root.id);
@@ -753,10 +613,10 @@ export class Responder {
   /** Messages and commands from one reply: each acted on once, within the session's own level. */
   handleDeliveries(sessionId: string, list: Delivery[]): void {
     for (const d of list) {
-      if (!this.markActed(d.id)) continue;
+      if (!this.channel.acted(d.id)) continue;
       if (d.kind === 'message' && typeof d.text === 'string' && d.text.trim() && this.responding(sessionId, 'message')) void this.deliver(sessionId, d);
       else if (d.kind === 'command' && d.command === 'compact' && this.responding(sessionId, 'command')) void this.deliver(sessionId, d);
-      else this.queueResult(sessionId, d.id, 'refused'); // includes /clear: Codex has no equivalent
+      else this.channel.result(sessionId, d.id, 'refused'); // includes /clear: Codex has no equivalent
     }
   }
 
@@ -766,11 +626,11 @@ export class Responder {
    */
   private async deliver(sessionId: string, d: Delivery): Promise<void> {
     const root = this.fleet.thread(sessionId);
-    if (!(await this.resumable(root))) return this.queueResult(sessionId, d.id, 'not-taken');
+    if (!(await this.resumable(root))) return this.channel.result(sessionId, d.id, 'not-taken');
     if (root.status?.type === 'idle' && !this.acting.has(root.id) && !this.held.some((h) => h.threadId === root.id)) void this.run({ sessionId, threadId: root.id, d, queued: false });
     else {
       this.held.push({ sessionId, threadId: root.id, d, queued: true });
-      this.queueResult(sessionId, d.id, 'queued');
+      this.channel.result(sessionId, d.id, 'queued');
     }
   }
 
@@ -780,7 +640,7 @@ export class Responder {
       const t = this.fleet.threads.get(h.threadId);
       if (!t || !t.loaded || !this.daemon.connected) {
         this.held.splice(this.held.indexOf(h), 1);
-        this.queueResult(h.sessionId, h.d.id, 'not-taken');
+        this.channel.result(h.sessionId, h.d.id, 'not-taken');
         continue;
       }
       if (t.status?.type !== 'idle' || this.acting.has(h.threadId)) continue;
@@ -794,21 +654,21 @@ export class Responder {
     this.acting.add(h.threadId);
     try {
       const t = this.fleet.threads.get(h.threadId);
-      if (!t || !(await this.resumable(t))) return this.queueResult(h.sessionId, h.d.id, 'not-taken');
+      if (!t || !(await this.resumable(t))) return this.channel.result(h.sessionId, h.d.id, 'not-taken');
       // The status right before `turn/start` or `thread/compact/start`: the one the broadcasts keep while we are joined, else the
       // rejoin's own answer. A turn started meanwhile (from the terminal, or since the idle check) holds this again rather than
       // steering a running turn.
       const status = this.daemon.subscribed.has(h.threadId) ? t.status : ((await this.daemon.rejoin(h.threadId))?.status ?? null);
       if (status?.type !== 'idle') {
-        if (!h.queued) this.queueResult(h.sessionId, h.d.id, 'queued');
+        if (!h.queued) this.channel.result(h.sessionId, h.d.id, 'queued');
         this.held.unshift({ ...h, queued: true });
         return;
       }
       if (h.d.kind === 'message') await this.daemon.startTurn(h.threadId, h.d.text ?? '');
       else await this.daemon.compact(h.threadId);
-      this.queueResult(h.sessionId, h.d.id, 'took');
+      this.channel.result(h.sessionId, h.d.id, 'took');
     } catch {
-      this.queueResult(h.sessionId, h.d.id, 'not-taken');
+      this.channel.result(h.sessionId, h.d.id, 'not-taken');
     } finally {
       this.acting.delete(h.threadId);
       void this.maybeLeave(h.threadId);

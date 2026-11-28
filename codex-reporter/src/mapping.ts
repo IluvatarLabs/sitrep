@@ -25,6 +25,7 @@ import {
   type PlanStep,
   type RateLimit,
   type RowText,
+  type ServiceTier,
   type SessionReport,
   type TokenCounts,
   type UsageTokens,
@@ -52,8 +53,29 @@ const KEYS_KEPT = 500;
  * reading.
  */
 const LONG_INPUT = 272_000;
-/** A usage row per model and price tier: the key joins the two with a NUL, which neither a model id nor a tier contains. */
-const usageKey = (model: string, tier: ModelUsage['tier']): string => `${model}\u0000${tier}`;
+/** A usage row per model, length tier and service tier: the key joins the three with a NUL, which none of them contains. */
+const usageKey = (model: string, tier: ModelUsage['tier'], serviceTier: ServiceTier): string => `${model}\u0000${tier}\u0000${serviceTier}`;
+
+/** A session file's tier and its current turn's, both none at the file's start (readTier). */
+export interface FileTier {
+  file: ServiceTier | null;
+  turn: ServiceTier | null;
+}
+
+/**
+ * One record of a thread's file, read in order, into that file's FileTier (as the file's model is read,
+ * main.ts readWhole): a settings record that counts for the thread — its own, or naming none (a fork's copied history names
+ * another) — sets the file's tier, and the turn's while it has none; each `task_started` sets the turn's tier to the file's. So a
+ * turn that starts with none takes the first one written in it, as Codex 0.163+ writes a session's first after its first turn
+ * starts (`core/src/session/mod.rs:5797-5813`).
+ */
+export function readTier(tier: FileTier, threadId: string, r: RolloutRecord): void {
+  if (r.kind === 'turnStarted') tier.turn = tier.file;
+  else if (r.kind === 'settings' && (r.threadId === null || r.threadId === threadId)) {
+    tier.file = r.tier;
+    tier.turn ??= r.tier;
+  }
+}
 
 /** One line of `~/.sitrep/codex-hooks.ndjson`, as `plugin/hooks/codex-hook.mjs` writes it. */
 export interface HookRecord {
@@ -161,7 +183,9 @@ export interface Thread {
   answer: string | null;
   lastEvidenceAt: number;
   lastActivityAt: number | null;
-  /** Tokens per model and tier (`usageKey`), from the usage records of all of its files (addUsage). */
+  /** The tiers its newest file has given so far (readTier), for that file's responses; its older files keep their own (main.ts readWhole). */
+  serviceTier: FileTier;
+  /** Tokens per model, length tier and service tier (`usageKey`), from the usage records of all of its files (addUsage). */
   usage: Map<string, ModelUsage>;
   /** The response ids of the usage records counted: each once, and their count is the thread's steps. */
   responses: Set<string>;
@@ -339,6 +363,7 @@ export class Fleet {
         answer: null,
         lastEvidenceAt: 0,
         lastActivityAt: null,
+        serviceTier: { file: null, turn: null },
         usage: new Map(),
         responses: new Set(),
         contextWindow: null,
@@ -715,6 +740,7 @@ export class Fleet {
     if (t.rollout) t.files.delete(t.rollout.path);
     t.rollout = { path: file, tail: file.endsWith('.zst') ? null : new JsonlTail(file), metaSeen: false };
     t.fileLoop = newLoop();
+    t.serviceTier = { file: null, turn: null };
     // The record is read from the new file's start too; each row it sends again keeps its id, so the server replaces it.
     t.turnRow = null;
     t.calls = new Map();
@@ -742,6 +768,12 @@ export class Fleet {
       this.announce(t, at, key);
       return;
     }
+    // A settings record gives the file's tier and nothing else: it is no evidence of a turn (Codex writes one at a resume and at
+    // a compaction, `core/src/session/mod.rs:1862-1881,5132-5136`), so the thread's liveness stays as it was before it was read.
+    if (r.kind === 'settings') {
+      readTier(t.serviceTier, t.id, r);
+      return;
+    }
     const activity = r.kind !== 'turnContext';
     this.evidence(t, at, activity);
     this.announce(t, at, key);
@@ -755,6 +787,7 @@ export class Fleet {
         this.running(t, at);
         this.turnBoundary(t, at);
         t.turnId = r.turnId;
+        readTier(t.serviceTier, t.id, r);
         if (r.contextWindow !== null) t.contextWindow = r.contextWindow;
         if (t.turnError && t.turnError.at <= at) t.turnError = null;
         // A turn's row is sent as it starts, and again, under the same id, when it ends (turnEnded).
@@ -771,7 +804,7 @@ export class Fleet {
         this.tokens(t, r, at);
         break;
       case 'usage':
-        this.addUsage(t, r, null);
+        this.addUsage(t, r, null, t.serviceTier.turn);
         // One row per billed response, with the model and effort its turn context set, and at full capture what the thread wrote
         // for it: its items come before its usage record (Codex records each at OutputItemDone, the usage at Completed:
         // core/src/session/turn.rs:3198-3321, 3528-3565). So the row stands where its first call was recorded, a few milliseconds
@@ -1009,9 +1042,11 @@ export class Fleet {
    * holding it is read, and only the thread's own (`thread_id`). Input without cache reads or cache writes (both are parts of
    * Codex's `input_tokens`), cache reads, output, cache writes; tier `long` when the response's input was over LONG_INPUT,
    * else `std`; under `fileModel`, the `turn_context` model in effect in the record's own file, else the thread's. With no model
-   * at all the record counts only as a step (`responses`).
+   * at all the record counts only as a step (`responses`). Its service tier is `turnTier`, its turn's in its own file (readTier),
+   * else `unrecorded`: a turn keeps the tier it was made with (`core/src/session/turn_context.rs:1027`), and an agent's response is
+   * labelled from its own file as a root's is.
    */
-  addUsage(t: Thread, r: Extract<RolloutRecord, { kind: 'usage' }>, fileModel: string | null): void {
+  addUsage(t: Thread, r: Extract<RolloutRecord, { kind: 'usage' }>, fileModel: string | null, turnTier: ServiceTier | null): void {
     if (r.threadId !== t.id || t.responses.has(r.responseId)) return;
     t.responses.add(r.responseId);
     const { input } = r.usage;
@@ -1019,9 +1054,10 @@ export class Fleet {
     const model = fileModel ?? t.model.file ?? t.model.hook ?? t.model.daemon;
     if (model) {
       const tier: ModelUsage['tier'] = input > LONG_INPUT ? 'long' : 'std';
-      const key = usageKey(model, tier);
+      const serviceTier = turnTier ?? 'unrecorded';
+      const key = usageKey(model, tier, serviceTier);
       const was = t.usage.get(key)?.tokens ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 };
-      t.usage.set(key, { model, tier, tokens: { input: was.input + u.input, output: was.output + u.output, cacheRead: was.cacheRead + u.cacheRead, cacheWrite: was.cacheWrite + u.cacheWrite, cacheWrite1h: 0 } });
+      t.usage.set(key, { model, tier, serviceTier, tokens: { input: was.input + u.input, output: was.output + u.output, cacheRead: was.cacheRead + u.cacheRead, cacheWrite: was.cacheWrite + u.cacheWrite, cacheWrite1h: 0 } });
     }
     this.mark(t);
   }
@@ -1171,12 +1207,12 @@ export class Fleet {
   usageOf(threads: readonly Thread[]): ModelUsage[] {
     const out = new Map<string, ModelUsage>();
     for (const t of threads) {
-      for (const [key, { model, tier, tokens: u }] of t.usage) {
+      for (const [key, { model, tier, serviceTier, tokens: u }] of t.usage) {
         const was = out.get(key)?.tokens ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 };
-        out.set(key, { model, tier, tokens: { input: was.input + u.input, output: was.output + u.output, cacheRead: was.cacheRead + u.cacheRead, cacheWrite: was.cacheWrite + u.cacheWrite, cacheWrite1h: 0 } });
+        out.set(key, { model, tier, serviceTier, tokens: { input: was.input + u.input, output: was.output + u.output, cacheRead: was.cacheRead + u.cacheRead, cacheWrite: was.cacheWrite + u.cacheWrite, cacheWrite1h: 0 } });
       }
     }
-    // Ordered by key: by model, then tier.
+    // Ordered by key: by model, then length tier, then service tier.
     return [...out].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, row]) => row);
   }
 

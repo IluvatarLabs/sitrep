@@ -138,6 +138,18 @@ function usePanelTarget(): Pick<RespondContext, "openFor" | "open" | "close"> {
   return useMemo(() => ({ openFor: target, open, close }), [target, open, close]);
 }
 
+/**
+ * The session an answer view is open on, as the live fleet has it, else as it was last seen live, so one that just left keeps
+ * its receipt on screen (the answer drawer then closes through its dialog; the phone's ask view stays). `s` is undefined when
+ * the page never held it; `live` whether it is live now. Kept while rendering (React's pattern for state that follows a prop).
+ */
+export function useLastSeen(sessions: Record<string, SessionView>, id: string | null): { s: SessionView | undefined; live: boolean } {
+  const live = id !== null && Object.hasOwn(sessions, id) ? sessions[id] : undefined;
+  const [last, setLast] = useState<SessionView | null>(null);
+  if (live && live !== last) setLast(live);
+  return { s: live ?? (last?.id === id ? last : undefined), live: live !== undefined };
+}
+
 export function RespondProvider({ settingsOn, liveSession, serverNow, children }: Pick<RespondContext, "settingsOn" | "liveSession" | "serverNow"> & { children: ReactNode }) {
   const signIn = useSignIn(respondApi, settingsOn);
   const panel = usePanelTarget();

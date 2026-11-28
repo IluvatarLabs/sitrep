@@ -14,7 +14,7 @@ import { IconChevron } from "../../components/Icons";
 import { PageNav } from "../../components/PageNav";
 import { SessionIdCopy, SHORT_ID } from "../../components/SessionId";
 import { fmtClock, fmtPct, fmtSpan, fmtUsd, fmtWhen, plural } from "../../format";
-import { familyName } from "../../logic";
+import { familyName, ORCHESTRATOR_ROW } from "../../logic";
 import { providerInfo } from "../../provider";
 import { adminApi } from "../../respondApi";
 import { scopedMachines } from "../../shell/filter";
@@ -614,14 +614,31 @@ export function HistoryPage(props: Partial<ViewProps>) {
   const session = useStoredSession(address.open);
   // History moves between its day and a stored session with pushState and replaceState, which the shell never hears, so a
   // pick of stored session A's agent is dropped here when B opens or the day's list returns.
-  const { back: unpick } = useInspector();
+  const { picked: loop, pick, back: unpick } = useInspector();
   useEffect(() => unpick(), [address.open, unpick]);
+  // The stored page and its address keep its loop in step, by the live page's rule (FleetApp, `#/s/<id>?agent=`): once the
+  // session is read, the loop the address names is picked, the session handed over as the page's own picks hand it
+  // (SessionPage usePicked), if the session lists it; a new pick writes its loop into the address in place, and Back takes it
+  // out. Writing waits for the session, so the unpick above, which comes before the read, never erases the address's loop.
+  const stored = session?.state === "ok" && session.data.id === address.open ? session.data : null;
+  const named = address.agent;
+  useEffect(() => {
+    if (stored && named && (named === ORCHESTRATOR_ROW || stored.agents.some((a) => a.id === named))) pick(stored.id, named, stored);
+  }, [stored, named, pick]);
+  const lastLoop = useRef(loop);
+  useEffect(() => {
+    if (loop === lastLoop.current) return;
+    lastLoop.current = loop;
+    const agent = loop !== null && loop.sessionId === stored?.id ? loop.agentId : null;
+    if (stored && agent !== named) go({ agent });
+    // Only a new pick writes the address; the session and the address it is written for are this render's.
+  }, [loop]);
   // A stored session gets no more events: only what the server kept.
   const events = useSessionEvents(address.open, null);
   const onIssues = address.view === "issues";
   const issues = useIssues(address.open !== null ? null : onIssues ? "list" : "count", readsKept);
   // A session opened out of a comparison is the step after it: Back returns to the comparison, and its link says so.
-  const open: Open = (id, step = null) => go({ open: id, step }, "push");
+  const open: Open = (id, step = null) => go({ open: id, step, agent: null }, "push");
   // The way back to the list, over what stands in its place: a stored session's page or a comparison. The top bar hides its filter
   // field while this link shows (shell.css .hs-back): no word of it narrows either.
   const backLink = (onBack: () => void, to = day ? spanLabel(day, address.to) : "History") => (
@@ -639,7 +656,7 @@ export function HistoryPage(props: Partial<ViewProps>) {
 
   // Back from a session opened here goes back in the browser's history; one opened from a link returns to its day, or to the
   // comparison it was opened out of (useHistory back).
-  const toSession = backLink(() => back({ open: null, step: null }), compared.length > 0 ? "the comparison" : undefined);
+  const toSession = backLink(() => back({ open: null, step: null, agent: null }), compared.length > 0 ? "the comparison" : undefined);
   if (session?.state === "ok") return <SessionPage fleet={fleet} session={session.data} now={session.data.lastSeenAt} readOnly back={toSession} events={events} step={address.step} />;
   if (session) {
     return (

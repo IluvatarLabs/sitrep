@@ -1,4 +1,4 @@
-// History's state: its address (`#/history?day=&to=&page=&size=&group=&open=&step=`, with `compare=` once for each compared
+// History's state: its address (`#/history?day=&to=&page=&size=&group=&open=&step=&agent=`, with `compare=` once for each compared
 // session a comparison, or `view=issues&issue=`), a page of the sessions that ended in the range (or their groups), and the
 // stored session the address opens. Every day is the server's, the simplest rule: an address with no day asks the server for
 // its own today, and every answer names the day it holds and the server's today. What a reload and a shared link need lives in
@@ -22,14 +22,15 @@ export type HistoryView = "sessions" | "issues";
 /**
  * `day` null: the server's today, whichever day that is when it is asked; `to` null: that one day. `compare`: the ids of the
  * sessions whose comparison stands in the list's place, the baseline first, as they were ticked; two or more, else none. A
- * session opened out of a comparison keeps it, so its way back says where it leads.
+ * session opened out of a comparison keeps it, so its way back says where it leads. `agent`: the loop the stored session's
+ * page shows in the inspector, as a live page's `#/s/<id>?agent=` does (an agent's id, or the main loop's ORCHESTRATOR_ROW).
  */
-export type Address = { day: string | null; to: string | null; page: number; size: number; open: string | null; step: string | null; view: HistoryView; issue: string | null; group: GroupKey | null; compare: string[] };
+export type Address = { day: string | null; to: string | null; page: number; size: number; open: string | null; step: string | null; agent: string | null; view: HistoryView; issue: string | null; group: GroupKey | null; compare: string[] };
 /** A page of a range: `asked` is the address's day it answers (null for today), `day` the day the server says it holds; `groups` while grouped, with what by. */
 export type DayPage = { asked: string | null; span: string; day: string; rows: HistoryRow[]; groups: { by: GroupKey; rows: HistoryGroup[] } | null; total: number; page: number; pageSize: number };
 type HistoryReply = { day: string; to: string; today: string; sessions?: HistoryRow[]; groups?: HistoryGroup[]; total: number; page?: number; pageSize?: number };
 
-const HOME: Address = { day: null, to: null, page: 1, size: DEFAULT_SIZE, open: null, step: null, view: "sessions", issue: null, group: null, compare: [] };
+const HOME: Address = { day: null, to: null, page: 1, size: DEFAULT_SIZE, open: null, step: null, agent: null, view: "sessions", issue: null, group: null, compare: [] };
 
 /** A `YYYY-MM-DD` that names a real calendar day: 2026-13-45 has the form and no day (the calendar would roll it over). */
 const isRealDay = (day: string): boolean => ISO_DAY.test(day) && addDays(day, 0) === day;
@@ -51,6 +52,7 @@ function readAddress(hash: string): Address {
     size: PAGE_SIZES.find((n) => n === size) ?? DEFAULT_SIZE,
     open,
     step: open ? params.get("step") || null : null,
+    agent: open ? params.get("agent") || null : null,
     view,
     issue: view === "issues" ? params.get("issue") || null : null,
     group: GROUP_KEYS.find((k) => k === params.get("group")) ?? null,
@@ -58,7 +60,7 @@ function readAddress(hash: string): Address {
   };
 }
 
-function addressHash({ day, to, page, size, open, step, view, issue, group, compare }: Address): string {
+function addressHash({ day, to, page, size, open, step, agent, view, issue, group, compare }: Address): string {
   const params = new URLSearchParams();
   if (view === "issues") params.set("view", view);
   if (issue) params.set("issue", issue);
@@ -71,12 +73,13 @@ function addressHash({ day, to, page, size, open, step, view, issue, group, comp
   for (const id of compare) params.append("compare", id);
   if (open) params.set("open", open);
   if (step) params.set("step", step);
+  if (agent) params.set("agent", agent);
   return `#/history?${params.toString()}`;
 }
 
-/** History's read-only page of one stored session, its list on the server's today, optionally at one of its rows: where a
- * session's page goes once it ends. */
-export const storedHash = (id: string, step: string | null = null): string => addressHash({ ...HOME, open: id, step });
+/** History's read-only page of one stored session, its list on the server's today, optionally at one of its rows and with one
+ * of its loops in the inspector: where a session's page goes once it ends. */
+export const storedHash = (id: string, step: string | null = null, agent: string | null = null): string => addressHash({ ...HOME, open: id, step, agent });
 
 /** An issue open in History's Issues: where a failed call's issue link goes. */
 export const issueHash = (key: string): string => addressHash({ ...HOME, view: "issues", issue: key });

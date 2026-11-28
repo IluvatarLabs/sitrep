@@ -51,9 +51,14 @@ const stopSweeper = startSweeper(fleet, logger);
 
 const app = express();
 app.disable('x-powered-by');
+// A TLS proxy on this machine (Tailscale Serve) names the client's address and protocol in X-Forwarded-For and
+// X-Forwarded-Proto, which only a loopback peer is trusted to set (Express's 'loopback' preset: 127.0.0.0/8 and ::1). The sign-in
+// cookie's Secure, the plain-HTTP note, the lockout and the limiters then follow the client; any other peer is the client.
+app.set('trust proxy', 'loopback');
 const frontendDist = path.join(REPO_ROOT, 'frontend', 'dist');
 const pagePath = path.join(frontendDist, 'index.html');
-const pageScripts = pageScriptHashes(pagePath);
+// The inline scripts of both built pages, the dashboard and the phone page, each allowed whatever it holds.
+const pageScripts = [...new Set([pagePath, path.join(frontendDist, 'phone', 'index.html')].flatMap((page) => pageScriptHashes(page)))];
 // Signing in works whenever there is an admin secret, so the plain-HTTP warning follows the secret, not the answering switch.
 const plainHttp = createPlainHttpWatch({ bind: HOST, signInOn: TOKEN !== null, logger });
 // First, ahead of every route: a name that is not ours is a page on another site rebound to this address.
@@ -63,6 +68,10 @@ const server = { host: HOST, port: PORT, allowedHosts: ALLOWED_HOSTS, logLevel: 
 app.use('/api/fleet', createFleetRouter(fleet, { token: TOKEN, logger, onSignIn: plainHttp.onSignIn, server }));
 app.use(createRouter());
 
+// The install script a new machine pipes to sh: this clone's own copy, so Add a machine's line works the day the
+// server is deployed, as Rancher and Teleport give their agents' installs from the server they join. Open, as the public file is.
+app.get('/get.sh', (_req, res) => res.type('text/plain').sendFile(path.join(REPO_ROOT, 'scripts', 'get.sh')));
+// The built UI; a folder named without its slash, `/phone`, is redirected to `/phone/` (serve-static's `redirect`).
 app.use(express.static(frontendDist));
 // A cap on page fetches from one address for the route that serves index.html; no API call counts.
 const pageLimiter = rateLimit({ windowMs: 60_000, limit: 600, standardHeaders: 'draft-7', legacyHeaders: false, message: 'too many requests' });

@@ -1,7 +1,9 @@
 #!/usr/bin/env -S npx tsx
 // SITREP install: the server as a user service, and a machine's reporters. The service is a systemd --user unit
 // on Linux (with the linger hint) or a launchd agent on macOS, with a config file of KEY=VALUE lines, mode 0600, holding a
-// generated admin secret. Both reporters are installed as plugins: a plugin marketplace, then install.
+// generated admin secret. The Claude and Codex reporters are installed as plugins: a plugin marketplace, then install;
+// codex-reporter and opencode-reporter run as user services; the Pi reporter is one file in Pi's extensions folder. With no
+// component named, it installs again the reporters installed on this machine (installedHere).
 //
 // Dry run by default: it prints every file it would write and every command it would run, and changes nothing until
 // --apply. The `claude` and `codex` plugin commands make their own entries (marketplace, enable, options), and our Codex
@@ -15,19 +17,20 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 // The release's manifest, for the version this script gives as its own when it connects to Codex.
 import release from '../package.json' with { type: 'json' };
 
 const HELP = `install: set up the SITREP server and this machine's reporters.
 
-Usage: npx tsx scripts/install.ts <component...> [options]
+Usage: npx tsx scripts/install.ts [component...] [options]
 
 Dry run by default: prints every file it would write and every command it would run, and changes nothing.
 Add --apply to make the changes. Run it again after an upgrade; it is safe to repeat.
 
-Components (name at least one):
+Components (with none named, the reporters installed on this machine are installed again: the Claude plugin,
+codex-reporter, opencode-reporter and the Pi extension, each found as doctor finds it; never the server):
   --server          The dashboard server as a user service (systemd --user on Linux, launchd on macOS) and its
                     config ~/.sitrep/server.env, with a new admin secret
   --claude          The Claude Code plugin sitrep-reporter, from this repository's plugin marketplace; and
@@ -35,12 +38,17 @@ Components (name at least one):
                     otelHeadersHelper in ~/.claude/settings.json, with the admin secret in
                     ~/.sitrep/claude-otel-token
   --codex           The Codex plugin sitrep-codex (its hooks), from this repository's plugin marketplace; the
-                    codex-reporter user service with its config ~/.sitrep/codex-reporter.env; and trust for
-                    the plugin's hooks, written as Codex's /hooks screen writes it
+                    codex-reporter user service with its config ~/.sitrep/codex-reporter.env; trust for the
+                    plugin's hooks, written as Codex's /hooks screen writes it; and the headers helper for
+                    SITREP's agent tools, ~/.sitrep/codex-mcp-headers.sh
+  --opencode        The opencode-reporter user service, which reports the sessions of OpenCode's background
+                    service on this machine; it shares codex-reporter's config ~/.sitrep/codex-reporter.env
+  --pi              The Pi extension: one file, sitrep-reporter.ts in Pi's extensions folder, that loads the
+                    reporter from this clone in every Pi session; its config ~/.sitrep/pi-reporter.env
 
 Options:
   --url URL         The server URL the reporters send to. Without it, on a machine with a server config (--server in
-                    this run, or ~/.sitrep/server.env), both reporters are set to that server's address on
+                    this run, or ~/.sitrep/server.env), the reporters are set to that server's address on
                     every run: host = --bind, else the saved HOST, else 127.0.0.1 (0.0.0.0 and :: mean 127.0.0.1; any
                     other address as given); port = --port, else the saved PORT, else 7487. On a machine without one,
                     a reporter keeps the URL it has, and a new one sends to http://127.0.0.1:7487
@@ -80,8 +88,9 @@ export const OTEL_TOKEN = path.join(DATA_HOME, 'claude-otel-token');
 export const OTEL_HELPER = path.join(REPO_ROOT, 'scripts', 'claude-otel-headers.sh');
 
 /**
- * The settings install writes into the two config files: the server's names as server/src/index.ts reads them, and the
- * Codex reporter's. scripts/*.env.example and docs/OPERATIONS.md list every setting of both.
+ * The settings install writes into the config files: the server's names as server/src/index.ts reads them, the one
+ * codex-reporter and opencode-reporter share, and the Pi reporter's. scripts/*.env.example and docs/OPERATIONS.md list
+ * every setting of each.
  */
 const KEYS = {
   serverHost: 'HOST',
@@ -90,6 +99,8 @@ const KEYS = {
   serverDb: 'SITREP_DB',
   reporterUrl: 'CODEX_REPORTER_SERVER_URL',
   reporterToken: 'CODEX_REPORTER_TOKEN',
+  piUrl: 'PI_REPORTER_SERVER_URL',
+  piToken: 'PI_REPORTER_TOKEN',
 } as const;
 
 /** The Claude plugin's option names, `serverUrl` and `token`, as mod/claude-reporter/.claude-plugin/plugin.json declares them. */
@@ -129,6 +140,66 @@ export const CODEX_REPORTER: Service = {
   log: path.join(DATA_HOME, 'codex-reporter.log'),
   minNode: '22.15',
 };
+
+/** One process per machine, as codex-reporter is, reading the same config (codex-reporter/src/config.ts: one env file serves them). */
+export const OPENCODE_REPORTER: Service = {
+  title: 'SITREP opencode-reporter',
+  unit: 'sitrep-opencode-reporter.service',
+  label: 'dev.sitrep.opencode-reporter',
+  entry: path.join(REPO_ROOT, 'opencode-reporter', 'dist', 'opencode-reporter', 'src', 'main.js'),
+  envFile: REPORTER_ENV,
+  log: path.join(DATA_HOME, 'opencode-reporter.log'),
+  minNode: '22.15',
+};
+
+/**
+ * Codex's http_headers_helper for SITREP's agent tools: a copy of scripts/codex-mcp-headers.sh beside the config it reads, so
+ * the block Add a machine gives (`/bin/sh ~/.sitrep/codex-mcp-headers.sh`) is the same whatever the clone is called.
+ */
+export const CODEX_MCP_HELPER = path.join(DATA_HOME, 'codex-mcp-headers.sh');
+
+/**
+ * Pi's agent folder, as Pi finds it (pi-coding-agent src/config.ts:630-636, its normalizePath at src/utils/paths.ts:132-142):
+ * $PI_CODING_AGENT_DIR with a leading ~ expanded (a file: URL read as its path), else ~/.pi/agent. Pi loads every *.ts file in
+ * its extensions folder in every project, with no setting and no project trust (src/core/package-manager.ts:2689,2776).
+ */
+const PI_AGENT_DIR = ((dir = process.env.PI_CODING_AGENT_DIR): string => {
+  if (!dir) return path.join(HOME, '.pi', 'agent');
+  if (dir === '~') return HOME;
+  if (dir.startsWith('~/')) return path.join(HOME, dir.slice(2));
+  return dir.startsWith('file://') ? fileURLToPath(dir) : dir;
+})();
+/** The one file install adds for Pi: it loads pi-reporter from this clone. */
+export const PI_EXTENSION = path.join(PI_AGENT_DIR, 'extensions', 'sitrep-reporter.ts');
+export const PI_ENV = path.join(DATA_HOME, 'pi-reporter.env');
+export const PI_LOG = path.join(DATA_HOME, 'pi-reporter.log');
+/**
+ * The extension file's first line: install overwrites and uninstall removes only a file that starts with it; a file there
+ * without it is someone else's and is never touched (Irrlicht's rule for its Pi extension, ingo-eichhorst/Irrlicht@77bc8f4
+ * core/adapters/inbound/agents/pi/hookinstaller.go:318-331).
+ */
+export const PI_MARKER = '// SITREP pi-reporter. scripts/install.ts --pi wrote this file and overwrites it; scripts/uninstall.ts --pi removes it.';
+/** What install writes there: the marker, the clone, and the reporter's entry as a file: URL. */
+export const piExtension = (): string =>
+  `${PI_MARKER}\n// It loads the reporter from the SITREP clone at ${REPO_ROOT}.\nexport { default } from ${JSON.stringify(pathToFileURL(path.join(REPO_ROOT, 'pi-reporter', 'src', 'index.ts')).href)};\n`;
+/** The file at Pi's extension path; null when there is none. */
+export const piExtensionText = (): string | null => (fs.existsSync(PI_EXTENSION) ? fs.readFileSync(PI_EXTENSION, 'utf8') : null);
+/** The oldest Pi the reporter runs on: `engines.pi` in pi-reporter/package.json, its `>=` dropped; null without the manifest. */
+export function piFloor(): string | null {
+  const file = path.join(REPO_ROOT, 'pi-reporter', 'package.json');
+  if (!fs.existsSync(file)) return null;
+  const manifest = JSON.parse(fs.readFileSync(file, 'utf8')) as { engines?: { pi?: unknown } };
+  return typeof manifest.engines?.pi === 'string' ? manifest.engines.pi.replace(/^>=\s*/, '') : null;
+}
+/**
+ * The version `pi --version` prints (Pi prints its VERSION and exits before any session or network call, pi-coding-agent
+ * src/main.ts:637-680): null when there is no pi on the PATH, '' when it printed no version.
+ */
+export function piVersion(): string | null {
+  const r = spawnSync('pi', ['--version'], { encoding: 'utf8', timeout: 30_000 });
+  if ((r.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') return null;
+  return /\d+\.\d+\.\d+/.exec(r.stdout ?? '')?.[0] ?? '';
+}
 
 export const PLATFORM = process.platform === 'darwin' ? 'launchd' : process.platform === 'linux' ? 'systemd' : null;
 
@@ -197,11 +268,11 @@ function stableNodePath(execPath: string): string {
 
 const NODE = stableNodePath(process.execPath);
 
-/** Whether this Node is at least `min` ("24", "22.15"): its major, then its minor. */
+/** Whether a version, this Node's by default, is at least `min` ("24", "22.15", Pi's "1.6.1"): its major, then minor, then patch. */
 export function nodeAtLeast(min: string, have: string = process.versions.node): boolean {
-  const [major = 0, minor = 0] = have.split('.').map(Number);
-  const [needMajor = 0, needMinor = 0] = min.split('.').map(Number);
-  return major > needMajor || (major === needMajor && minor >= needMinor);
+  const [major = 0, minor = 0, patch = 0] = have.split('.').map(Number);
+  const [needMajor = 0, needMinor = 0, needPatch = 0] = min.split('.').map(Number);
+  return major !== needMajor ? major > needMajor : minor !== needMinor ? minor > needMinor : patch >= needPatch;
 }
 
 function systemdUnit(svc: Service): string {
@@ -341,6 +412,8 @@ interface InstallOptions {
   server: boolean;
   claude: boolean;
   codex: boolean;
+  opencode: boolean;
+  pi: boolean;
   url: string | null;
   bind: string | null;
   port: number | null;
@@ -382,6 +455,24 @@ function claudeHasPlugin(plugin: string): boolean | null {
   } catch {
     return null;
   }
+}
+
+export type Reporters = Pick<InstallOptions, 'claude' | 'codex' | 'opencode' | 'pi'>;
+
+/**
+ * The reporters installed on this machine, for install and uninstall run with no component named, which act on them (a package
+ * manager's "upgrade what is installed"; Machines' Update, Uninstall and "Install again" run them so, in the machine's clone).
+ * Each is found as install and doctor find it: the Claude plugin in Claude Code's own list, codex-reporter and opencode-reporter
+ * by their service files, the Pi extension by its marker. The server is never picked this way.
+ */
+export function installedHere(): Reporters {
+  const pi = piExtensionText();
+  return {
+    claude: claudeHasPlugin(claudeMarket().plugin) === true,
+    codex: fs.existsSync(serviceFile(CODEX_REPORTER)),
+    opencode: fs.existsSync(serviceFile(OPENCODE_REPORTER)),
+    pi: pi !== null && pi.startsWith(PI_MARKER),
+  };
 }
 
 /** The Claude plugin's options as `claude plugin configure <plugin> --json` lists them: read only, secret values shown empty; null when it cannot tell. */
@@ -531,10 +622,11 @@ function installPlan(o: InstallOptions): Step[] {
     const before = localServerUrl({ ...o, server: false, bind: null, port: null });
     if (before !== null && before !== localServer) {
       const left = [
-        ...(!o.codex && fs.existsSync(REPORTER_ENV) ? [{ who: `codex-reporter (${tilde(REPORTER_ENV)})`, flag: '--codex' }] : []),
-        ...(!o.claude && claudeHasPlugin(claudeMarket().plugin) ? [{ who: 'the Claude plugin', flag: '--claude' }] : []),
+        ...(!o.codex && !o.opencode && fs.existsSync(REPORTER_ENV) ? [tilde(REPORTER_ENV)] : []),
+        ...(!o.claude && claudeHasPlugin(claudeMarket().plugin) ? ['the Claude plugin'] : []),
+        ...(!o.pi && fs.existsSync(PI_ENV) ? [tilde(PI_ENV)] : []),
       ];
-      if (left.length) actions.push({ kind: 'note', text: `The server moves from ${before} to ${String(localServer)}: ${left.map((l) => l.who).join(' and ')} on this machine ${left.length > 1 ? 'keep their' : 'keeps its'} old URL. Re-run with ${left.map((l) => l.flag).join(' ')} to point them at the new address.` });
+      if (left.length) actions.push({ kind: 'note', text: `The server moves from ${before} to ${String(localServer)}: ${left.join(' and ')} on this machine ${left.length > 1 ? 'keep their' : 'keeps its'} old URL. Then run npx tsx scripts/install.ts --apply, which installs every reporter here again, to point them at the new address.` });
     }
     // The reporters below are given this server's address and secret, so they wait for it.
     steps.push({ title: 'Server', blockers, actions, prerequisite: true });
@@ -544,14 +636,20 @@ function installPlan(o: InstallOptions): Step[] {
   const reporterNotes: Action[] = secret ? [] : [{ kind: 'note', text: 'No admin secret given (--token-stdin) and none in this machine\'s server config: a reporter set up before keeps the secret it has, and a new one sends none, which a server with a secret refuses (HTTP 401).' }];
   if (chosenUrl === null) reporterNotes.push({ kind: 'note', text: `No --url given and no server config on this machine: a reporter set up for the first time sends to ${url} (also the Claude plugin's default), and one set up before keeps its URL. Pass --url when the server runs on another machine.` });
 
+  // codex-reporter and opencode-reporter read one config, written once: by the Codex step when it is in this run.
+  const reporterValues: Record<string, string> = {};
+  if (chosenUrl !== null || !fs.existsSync(REPORTER_ENV)) reporterValues[KEYS.reporterUrl] = url;
+  if (secret) reporterValues[KEYS.reporterToken] = secret;
+  const reporterEnv = envFile(REPORTER_ENV, 'codex-reporter.env.example', reporterValues, KEYS.reporterToken);
+  /** The other of the two, installed and left out of this run, takes a changed config only when it next starts. */
+  const sharedWith = (name: string, svc: Service, flag: string): Action[] =>
+    reporterEnv.kind === 'write' && fs.existsSync(serviceFile(svc)) ? [{ kind: 'note', text: `${name} on this machine reads ${tilde(REPORTER_ENV)} too, and takes this change when it next starts; add ${flag} to restart it now.` }] : [];
+
   if (o.codex) {
     const market = codexMarket();
     const blockers = serviceBlockers(CODEX_REPORTER, 'npm run build -w codex-reporter');
     const manifest = path.join(REPO_ROOT, 'codex-reporter', 'plugin', '.codex-plugin', 'plugin.json');
     if (!fs.existsSync(manifest)) blockers.push(`${path.relative(REPO_ROOT, manifest)} is missing: this checkout has no Codex plugin`);
-    const values: Record<string, string> = {};
-    if (chosenUrl !== null || !fs.existsSync(REPORTER_ENV)) values[KEYS.reporterUrl] = url;
-    if (secret) values[KEYS.reporterToken] = secret;
     steps.push({
       title: 'Codex',
       blockers,
@@ -560,13 +658,27 @@ function installPlan(o: InstallOptions): Step[] {
         { kind: 'run', argv: ['codex', 'plugin', 'marketplace', 'add', REPO_ROOT] },
         { kind: 'run', argv: ['codex', 'plugin', 'add', market.plugin] },
         { kind: 'mkdir', path: DATA_HOME, mode: 0o700 },
-        envFile(REPORTER_ENV, 'codex-reporter.env.example', values, KEYS.reporterToken),
+        reporterEnv,
+        ...(o.opencode ? [] : sharedWith('opencode-reporter', OPENCODE_REPORTER, '--opencode')),
+        // Codex runs an MCP server's http_headers_helper with `sh -c` (codex-rs/http-headers-helper/src/lib.rs:43-60), so the
+        // helper is a shell script, mode 0700 beside the 0600 config it reads; nothing is written into Codex's configuration.
+        ownFile(CODEX_MCP_HELPER, fs.readFileSync(path.join(REPO_ROOT, 'scripts', 'codex-mcp-headers.sh'), 'utf8'), 0o700, "(scripts/codex-mcp-headers.sh: Codex's headers helper for SITREP's agent tools; it prints the admin secret in codex-reporter.env as X-Sitrep-Token)"),
         ...enableService(CODEX_REPORTER),
         ...reporterNotes,
         // Codex ties hook trust to the plugin's contents, so every `codex plugin add` above needs it again.
         { kind: 'trust-codex-hooks', plugin: market.plugin },
       ],
     });
+  }
+
+  if (o.opencode) {
+    const actions: Action[] = o.codex ? [] : [{ kind: 'mkdir', path: DATA_HOME, mode: 0o700 }, reporterEnv, ...sharedWith('codex-reporter', CODEX_REPORTER, '--codex')];
+    actions.push(
+      ...enableService(OPENCODE_REPORTER),
+      ...reporterNotes,
+      { kind: 'note', text: "opencode-reporter reports the sessions that run in OpenCode's background service on this machine (the opencode terminal, the desktop app, and opencode run while the service is up), and never starts it. Not seen: --standalone, a disabled service, opencode acp, a plain opencode serve, --server <url>, OpenCode 1." },
+    );
+    steps.push({ title: 'OpenCode', blockers: serviceBlockers(OPENCODE_REPORTER, 'npm run build -w opencode-reporter'), actions });
   }
 
   if (o.claude) {
@@ -612,7 +724,43 @@ function installPlan(o: InstallOptions): Step[] {
     actions.push({ kind: 'note', text: 'Claude Code sessions started from now on report and send their usage. A running session does both once restarted (resumed): Claude Code reads its telemetry settings at start, and `claude plugin update` asks for a restart.' });
     steps.push({ title: 'Claude Code', blockers, actions });
   }
+
+  if (o.pi) {
+    const blockers: string[] = [];
+    const actions: Action[] = [];
+    const floor = piFloor();
+    if (floor === null) blockers.push('pi-reporter/package.json is missing or names no Pi version (engines.pi): this checkout has no Pi reporter');
+    else {
+      // A version that does not parse does not block, as Irrlicht's gate fails open (hookinstaller.go:139-151).
+      const version = piVersion();
+      if (version === null) blockers.push('no pi on this PATH: install Pi, then run this again');
+      else if (!version) actions.push({ kind: 'note', text: `\`pi --version\` printed no version, so whether this Pi is ${floor} or later, as the reporter needs, is not known.` });
+      else if (!nodeAtLeast(floor, version)) blockers.push(`Pi ${version} is older than ${floor}, the oldest the reporter runs on: run \`pi update\`, then run this again`);
+    }
+    const there = piExtensionText();
+    if (there !== null && !there.startsWith(PI_MARKER)) blockers.push(`${tilde(PI_EXTENSION)} is not SITREP's (its first line is not install's marker) and is never overwritten: move it away, then run this again`);
+    // The server URL as codex-reporter's is set (above): this run's, else kept, else the default for a new file.
+    const values: Record<string, string> = {};
+    if (chosenUrl !== null || !fs.existsSync(PI_ENV)) values[KEYS.piUrl] = url;
+    if (secret) values[KEYS.piToken] = secret;
+    actions.push(
+      { kind: 'mkdir', path: DATA_HOME, mode: 0o700 },
+      envFile(PI_ENV, 'pi-reporter.env.example', values, KEYS.piToken),
+      // The extensions folder is made by the write when it is missing, and its mode is never changed.
+      ownFile(PI_EXTENSION, piExtension(), 0o644, piExtension()),
+      ...reporterNotes,
+      // /reload is Pi's way to load a changed extension (pi-coding-agent docs/extensions.md:9).
+      { kind: 'note', text: 'Pi sessions started from now on report. An open one reports after /reload in it.' },
+    );
+    steps.push({ title: 'Pi', blockers, actions });
+  }
   return steps;
+}
+
+/** A file of ours: written, or kept (its mode applied again) when it already holds exactly this. */
+function ownFile(file: string, content: string, mode: number, shown: string): Action {
+  const same = fs.existsSync(file) && fs.readFileSync(file, 'utf8') === content;
+  return same ? { kind: 'keep', path: file, why: 'unchanged', mode } : { kind: 'write', path: file, content, mode, shown };
 }
 
 /** A step that could not be done, with a message that says why; runPlan prints it and stops. */
@@ -953,8 +1101,12 @@ export async function runPlan(steps: Step[], apply: boolean, name: string): Prom
 
 // ---- CLI ------------------------------------------------------------------------------------------
 
+/** The reporters picked, by the names their steps carry, for the line that says what was found. */
+export const reporterNames = (r: Reporters): string =>
+  [r.codex && 'Codex', r.opencode && 'OpenCode', r.claude && 'Claude Code', r.pi && 'Pi'].filter(Boolean).join(', ');
+
 /** The command line, read by Node's own parser, which refuses an unknown option, a missing value and a stray argument. */
-function readArgs(argv: string[]): (InstallOptions & { apply: boolean; tokenStdin: boolean }) | 'help' {
+function readArgs(argv: string[]): (InstallOptions & { apply: boolean; tokenStdin: boolean; found: boolean }) | 'help' {
   const { values: v } = parseArgs({
     args: argv,
     options: {
@@ -962,6 +1114,8 @@ function readArgs(argv: string[]): (InstallOptions & { apply: boolean; tokenStdi
       server: { type: 'boolean' },
       claude: { type: 'boolean' },
       codex: { type: 'boolean' },
+      opencode: { type: 'boolean' },
+      pi: { type: 'boolean' },
       url: { type: 'string' },
       bind: { type: 'string' },
       port: { type: 'string' },
@@ -974,10 +1128,15 @@ function readArgs(argv: string[]): (InstallOptions & { apply: boolean; tokenStdi
   if (url !== null && !/^https?:\/\/[^\s/]+$/.test(url)) throw new Error(`--url must be http:// or https:// and a host, such as http://192.0.2.10:7487, not "${url}"`);
   const port = v.port === undefined ? null : Number(v.port);
   if (port !== null && (!Number.isInteger(port) || port < 1 || port > 65535)) throw new Error('--port must be a whole number from 1 to 65535');
-  const [server, claude, codex] = [v.server, v.claude, v.codex].map(Boolean);
-  if (!server && !claude && !codex) throw new Error('name what to install: --server, --claude and/or --codex');
+  const server = Boolean(v.server);
   if (!server && (v.bind !== undefined || port !== null)) throw new Error('--bind and --port set where the server listens and need --server; to point the reporters at a server, use --url');
-  return { server, claude, codex, url, bind: v.bind ?? null, port, secret: null, apply: Boolean(v.apply), tokenStdin: Boolean(v['token-stdin']) };
+  let reporters: Reporters = { claude: Boolean(v.claude), codex: Boolean(v.codex), opencode: Boolean(v.opencode), pi: Boolean(v.pi) };
+  const found = !server && !Object.values(reporters).some(Boolean);
+  if (found) {
+    reporters = installedHere();
+    if (!Object.values(reporters).some(Boolean)) throw new Error('name what to install: --server, --claude, --codex, --opencode and/or --pi (no reporter is installed on this machine to install again)');
+  }
+  return { server, ...reporters, url, bind: v.bind ?? null, port, secret: null, apply: Boolean(v.apply), tokenStdin: Boolean(v['token-stdin']), found };
 }
 
 async function main(): Promise<number> {
@@ -1000,6 +1159,7 @@ async function main(): Promise<number> {
     }
     o.secret = secret;
   }
+  if (o.found) console.log(`install: no component named, so the reporters installed on this machine: ${reporterNames(o)}.`);
   return runPlan(installPlan(o), o.apply, 'install');
 }
 

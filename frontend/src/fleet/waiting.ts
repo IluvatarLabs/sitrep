@@ -1,10 +1,10 @@
 // What a session waits on: its owner (a question or a permission), background work it started, or nothing. An idle turn
 // (`waitReason: 'idle'`) is not a wait. Also the one order sessions wait on their owner in.
-import { idleOnBackground } from "../../../server/src/fleet/protocol";
+import { byWait, idleOnBackground } from "../../../server/src/fleet/protocol";
 import { fmtClock, plural } from "./format";
 import type { BackgroundWait, SessionView } from "./types";
 
-export { idleOnBackground };
+export { byWait, idleOnBackground };
 
 /** The reporters' activity text for a wait: one of these prefixes, then the tool call or the counts ("1 shell, 1 agent"). */
 const PREFIX = { owner: "waiting on you: ", background: "waiting on background: " } as const;
@@ -97,22 +97,4 @@ export function parseBackgroundEvent(text: string): BackgroundEvent | null {
     if (found?.n && found.kind) counts.push([found.kind, Number(found.n)]);
   }
   return counts.length === 0 ? null : { counts };
-}
-
-// ---- the order of waits --------------------------------------------------------------------------------------------
-
-/**
- * The one order sessions wait on their owner in, for the needs-you queue, its button and the answer panel's stepping: those
- * holding an open ask first, by their oldest open ask, then those that wait with none, longest first. An idle session waits
- * on no one and comes last.
- */
-export function byWait(a: SessionView, b: SessionView): number {
-  const key = (s: SessionView): [number, number] => {
-    const asked = s.asks.reduce((t, x) => (x.state === "closed" ? t : Math.min(t, x.openedAt)), Infinity);
-    if (asked < Infinity) return [0, asked];
-    return [s.waitReason === "idle" ? 2 : 1, s.lastActivityAt ?? s.lastSeenAt];
-  };
-  const [ra, ta] = key(a);
-  const [rb, tb] = key(b);
-  return ra - rb || ta - tb || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }

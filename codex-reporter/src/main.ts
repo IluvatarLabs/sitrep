@@ -15,13 +15,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { RESPOND_LEVELS, RESPOND_LIMITS, type MachineInfo, type RespondLevel } from '../../server/src/fleet/protocol.js';
+import { AskChannel } from './asks.js';
 import { capture, env, serverUrl, token } from './config.js';
 import { Daemon } from './daemon.js';
-import { gitRunner, placeOf, readChanges, readGit } from './git.js';
+import { pollRepo } from './git.js';
 import { readMachine } from './machine.js';
-import { Fleet, LIVE_WINDOW_MS, type FileChangeOp, type HookRecord, type Session, type Thread } from './mapping.js';
+import { Fleet, LIVE_WINDOW_MS, readTier, type FileChangeOp, type FileTier, type HookRecord, type Session, type Thread } from './mapping.js';
 import { buildReport } from './report.js';
-import { Responder, type Store } from './respond.js';
+import { Responder } from './respond.js';
+import { loadSaved } from './saved.js';
 import { codexHome, fileLines, listRollouts, NO_NAMES, parseRolloutLine, sessionOfFile, threadNames, type RolloutFile } from './sessionFiles.js';
 import { JsonlTail } from './spool.js';
 import { Transport } from './transport.js';
@@ -52,37 +54,9 @@ const dataDir = path.join(os.homedir(), '.sitrep');
 const spoolPath = path.join(dataDir, 'codex-hooks.ndjson');
 const statePath = path.join(dataDir, 'codex-reporter-state.json');
 
-// ---- what survives a restart: deliveries acted on, and each session's git base ----------------------------------------
+// ---- what survives a restart: deliveries acted on, and each session's git base (saved.ts) ------------------------------
 
-interface Saved {
-  acted: string[];
-  gitBases: Record<string, string>;
-}
-
-function loadSaved(): Saved {
-  try {
-    const o = JSON.parse(fs.readFileSync(statePath, 'utf8')) as Partial<Saved>;
-    return {
-      acted: Array.isArray(o.acted) ? o.acted.filter((x): x is string => typeof x === 'string').slice(-100) : [],
-      gitBases: o.gitBases && typeof o.gitBases === 'object' ? Object.fromEntries(Object.entries(o.gitBases).filter(([, v]) => typeof v === 'string')) : {},
-    };
-  } catch {
-    return { acted: [], gitBases: {} };
-  }
-}
-
-const saved = loadSaved();
-function save(): void {
-  try {
-    fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    const tmp = `${statePath}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(saved), { mode: 0o600 });
-    fs.renameSync(tmp, statePath);
-  } catch (err) {
-    log(`codex-reporter: could not save ${statePath}: ${(err as Error).message}`);
-  }
-}
-const store: Store = { acted: saved.acted, save };
+const saved = loadSaved(statePath, log, 'codex-reporter');
 
 // ---- the hook spool -------------------------------------------------------------------------------
 
@@ -151,7 +125,6 @@ const transports = new Map<string, Transport>();
 const transportOf = (id: string) => transports.get(id);
 /** This machine; null while its id cannot be read, and till then nothing is reported or answered (readThisMachine). */
 let machine: MachineInfo | null = null;
-const gitBusy = new Set<string>();
 
 // The session index: every rollout file by thread, newest first (a plain file before a compressed one, then
 // the latest written), and the threads of each session as each file's first line names it, which never changes.
@@ -229,7 +202,8 @@ const daemon = new Daemon(
 
 const spool = new JsonlTail(spoolPath, `${spoolPath}.1`);
 
-const responder = new Responder(fleet, daemon, level, activityFeed, serverUrl, token, transportOf, store, () => readHooks(spool, SPOOL_BUDGET), () => machine?.id ?? null);
+const channel = new AskChannel(serverUrl, token, saved, () => machine?.id ?? null);
+const responder = new Responder(fleet, daemon, level, activityFeed, channel, transportOf, () => readHooks(spool, SPOOL_BUDGET));
 
 function readHooks(tail: JsonlTail, budget: number): void {
   for (const line of tail.read(budget)) {
@@ -338,12 +312,14 @@ function attach(now: number): void {
 
 /**
  * One file read whole, streamed: a thread's compressed newest file through every record (so a compressed child is known to have
- * finished), any other file for its usage records alone, each priced at the `turn_context` model in effect in that file. A file
- * that cannot be read is logged and stays unread, so its session's usage stays unknown.
+ * finished), any other file for its usage records alone, each priced at the `turn_context` model in effect in that file and
+ * labelled with its turn's tier in that file (mapping.ts readTier). A file that cannot be read is logged and stays unread, so its
+ * session's usage stays unknown.
  */
 async function readWhole(t: Thread, file: string): Promise<void> {
   const full = t.rollout?.path === file && !t.rollout.tail;
   let model: string | null = null;
+  const tier: FileTier = { file: null, turn: null };
   try {
     for await (const line of fileLines(file)) {
       // Forgotten, or no longer the file the thread follows: what is left is read again if it is still needed.
@@ -355,7 +331,8 @@ async function readWhole(t: Thread, file: string): Promise<void> {
       if (!parsed) continue;
       if (full) fleet.applyRollout(t, parsed);
       else if (parsed.record.kind === 'turnContext') model = parsed.record.model ?? model;
-      else if (parsed.record.kind === 'usage') fleet.addUsage(t, parsed.record, model);
+      else if (parsed.record.kind === 'usage') fleet.addUsage(t, parsed.record, model, tier.turn);
+      else readTier(tier, t.id, parsed.record);
     }
     t.files.set(file, true);
   } catch (err) {
@@ -373,38 +350,10 @@ function usageReady(s: Session): boolean {
   return s.usageReady;
 }
 
-/** Git polling, in the session's cwd. */
+/** Git polling, in the session's cwd (git.ts pollRepo), its base saved. */
 async function pollGit(s: Session): Promise<void> {
   const cwd = fleet.cwdOf(s);
-  if (!cwd || gitBusy.has(s.id)) return;
-  gitBusy.add(s.id);
-  try {
-    const git = gitRunner(cwd);
-    if (s.placeCwd !== cwd) {
-      const place = await placeOf(git, cwd);
-      s.placeCwd = cwd;
-      s.projectRoot = place.projectRoot;
-      s.repoName = place.repoName;
-      s.dirty = true;
-    }
-    s.git = await readGit(git, cwd);
-    const changes = await readChanges(git, cwd, s.gitBase ?? saved.gitBases[s.id] ?? null);
-    // The commit HEAD is at, from the `rev-parse HEAD` the files read already runs; unknown when that read failed.
-    if (s.git) s.git.commit = changes?.head ?? null;
-    if (changes) {
-      s.files = changes.files;
-      if (changes.base !== saved.gitBases[s.id]) {
-        saved.gitBases[s.id] = changes.base;
-        save();
-      }
-      s.gitBase = changes.base;
-    } else if (!s.git) s.files = null;
-    s.dirty = true;
-  } catch (err) {
-    log(`codex-reporter: git in ${cwd}: ${(err as Error).message}`);
-  } finally {
-    gitBusy.delete(s.id);
-  }
+  if (cwd) await pollRepo(s, cwd, { saved, id: s.id }).catch((err: Error) => log(`codex-reporter: git in ${cwd}: ${err.message}`));
 }
 
 /** Posts a report when one is due (`force`: now, unless one is in flight or the backoff holds). */
@@ -462,7 +411,7 @@ async function flushOutbox(): Promise<void> {
   if (flushing) return;
   flushing = true;
   try {
-    await responder.flushOutbox();
+    await channel.flush();
   } finally {
     flushing = false;
   }
@@ -486,7 +435,7 @@ function tick(): void {
       transports.delete(id);
       delete saved.gitBases[id];
     }
-    if (forgotten.length) save();
+    if (forgotten.length) saved.save();
     // After forget, so the threads it places never keep alive a session that had nothing recent (one the spool replayed at start).
     attach(now);
     for (const s of fleet.sessions.values()) {

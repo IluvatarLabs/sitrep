@@ -1,6 +1,6 @@
 // Why a session ended, in words. Claude Code reports its SessionEnd hook's own reason (`clear`, `resume`, `logout`,
-// `prompt_input_exit`, `other`); the Codex reporter reports `other`; the server writes `heartbeat lost` for one it dropped
-// after it went offline.
+// `prompt_input_exit`, `other`); the Codex reporter reports `other`; the Pi reporter reports Pi's `session_shutdown` reason
+// (`quit`, `new`, `resume`, `fork`); the server writes `heartbeat lost` for one it dropped after it went offline.
 import { END_WORDS } from "../../../../../server/src/fleet/protocol";
 
 const END_WHOLE: Record<string, string> = {
@@ -8,6 +8,9 @@ const END_WHOLE: Record<string, string> = {
   resume: "Switched to another session",
   logout: "Logged out",
   prompt_input_exit: "You exited",
+  quit: "You exited",
+  new: "Started a new session",
+  fork: "Forked to a new session",
   other: "Ended",
   "heartbeat lost": "Went offline",
 };

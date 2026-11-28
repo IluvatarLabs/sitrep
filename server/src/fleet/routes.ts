@@ -3,6 +3,7 @@
 // TOKEN_HEADER (`viewGate`); answering a session and the owner's admin actions need the owner's sign-in (respondRoutes.ts,
 // adminRoutes.ts). Every refusal is JSON of one shape, `{ ok: false, error, path }`.
 import express, { Router, type ErrorRequestHandler, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
+import rateLimit from 'express-rate-limit';
 import type { Fleet } from './fleet.js';
 import { checkReporter, serverBuild, serverVersion, supportFor } from './compat.js';
 import { GROUP_KEYS, HISTORY_IDS, LIMITS, MACHINE_HEADER, MACHINE_ID, MAIN_LOOP, TOKEN_HEADER, validateReport, VIEW_GATED, type GroupKey, type RefusalView, type Report, type ReportReply, type SettingsBody } from './protocol.js';
@@ -10,7 +11,9 @@ import { FILTER_WORDS, type HistoryFilter } from './history.js';
 import { apiRequestsOf } from './telemetry.js';
 import { everyOf, type ActivityReply } from './activity.js';
 import { identify, Lockout, ownerOf, sourceAddress, type Identity } from './auth.js';
-import { mountRespondRoutes, replyFor, signIns } from './respondRoutes.js';
+import { fromThisOrigin, mountRespondRoutes, replyFor, signIns } from './respondRoutes.js';
+import { PushSender } from './push.js';
+import { mcpRoute } from './mcp.js';
 import { localDay } from './days.js';
 import { createAdminRouter } from './adminRoutes.js';
 import { formatSse } from './sse.js';
@@ -330,6 +333,13 @@ export function createFleetRouter(fleet: Fleet, { token = null, logger = silentL
 
   router.get('/state', viewGate, (_req, res) => void res.json(fleet.state()));
 
+  // The agent tools (mcp.ts): read-only MCP over what /state and /sessions/:id serve. In order: the MCP specification's
+  // rate limit on tool calls, 60 a minute per address (one fleet_status takes about 38 ms of the server), refused requests counted;
+  // its Origin rule, met by the server's own (no Origin passes, another host's is refused); then the sign-in to view.
+  const mcpLimiter = rateLimit({ windowMs: 60_000, limit: 60, standardHeaders: 'draft-7', legacyHeaders: false, message: { ok: false, error: 'too many requests', path: '$' } });
+  const originCheck: RequestHandler = (req, res, next) => (fromThisOrigin(req) ? next() : refuse(res, 403, 'refused: not sent by this dashboard', '$'));
+  router.all('/mcp', mcpLimiter, originCheck, viewGate, mcpRoute(fleet, logger));
+
   router.get('/stream', viewGate, (req, res) => {
     res.status(200);
     for (const [name, value] of Object.entries(STREAM_HEADERS)) res.setHeader(name, value);
@@ -463,7 +473,10 @@ export function createFleetRouter(fleet: Fleet, { token = null, logger = silentL
   router.get('/settings', viewGate, (_req, res) => void res.json(settingsBody()));
   router.get('/refusals', viewGate, (_req, res) => void res.json({ refusals: [...refusals, ...telemetryRefusals.values()].sort((a, b) => b.at - a.at).slice(0, MAX_REFUSALS) }));
 
-  const access = mountRespondRoutes(router, { fleet, token, logger, lockout: lockout ?? new Lockout(fleet.now), onSignIn, requireToken, identityOf, signIns: signIn });
+  // The notices follow every session broadcast (Fleet.broadcastSession) and are subscribed through the browser's routes.
+  const push = new PushSender(fleet, token, logger);
+  fleet.push = push;
+  const access = mountRespondRoutes(router, { fleet, token, logger, lockout: lockout ?? new Lockout(fleet.now), onSignIn, requireToken, identityOf, signIns: signIn, push });
   // ADMIN_BASE, below the /api/fleet mount.
   /** History's selection as JSONL lines (Fleet.exportLines), for the signed-in export; or why the query was refused. */
   const exportOf = (query: Request['query']): AsyncGenerator<string> | Refused => {

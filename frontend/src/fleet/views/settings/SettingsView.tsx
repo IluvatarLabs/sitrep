@@ -2,10 +2,10 @@
 // server keeps in its settings table with server.env as the defaults and applies at once, Require sign-in to view among
 // them; a change needs the sign-in, goes out as a partial PUT, and Reset sends null, which drops the stored value so
 // server.env's applies again; a timer below its minimum is refused here as the server refuses it. Prices: where the table came
-// from (LiteLLM at start, or the built-in snapshot and why), the table, read-only, a row's long-request and fast-mode prices on
-// lines of their own under it, and the models seen with no price. This browser: theme, animation, notifications, refresh rates, and the console's
-// keys with a button that hides or shows the top bar. About: what only server.env and a restart change, the server's commands,
-// and the backup.
+// from (LiteLLM at start, or the built-in snapshot and why), the table, read-only, a row's long-request, fast-mode and service
+// tier prices on lines of their own under it, the rule for a request with no recorded tier, and the models seen with no price.
+// This browser: theme, animation, notifications, refresh rates, and the console's keys with a button that hides or shows the
+// top bar. About: what only server.env and a restart change, the server's commands, and the backup.
 import { Fragment, useCallback, useEffect, useId, useState, type ReactNode } from "react";
 import { SETTINGS_MIN_MS, type EditableSettings, type ModelPriceSet, type SettingsBody } from "../../../../../server/src/fleet/protocol";
 import { NotifyToggle } from "../../components/NotifyToggle";
@@ -290,9 +290,9 @@ function Prices({ body }: { body: SettingsBody }) {
             </tr>
           </thead>
           <tbody>
-            {body.prices.rows.map(({ model, label, std, long, fast }) => (
+            {body.prices.rows.map(({ model, label, std, long, fast, tiers = [] }) => (
               <Fragment key={model}>
-                <tr className={long || fast ? "st-has-long" : undefined}>
+                <tr className={long || fast || tiers.length ? "st-has-long" : undefined}>
                   {/* The label shows only when it differs from the id (an override's name, or the priced row's key for an alias or a
                       `[1m]` id); the id always shows, once. */}
                   <th scope="row">
@@ -305,8 +305,9 @@ function Prices({ body }: { body: SettingsBody }) {
                     </td>
                   ))}
                 </tr>
-                {/* A row's other prices, each on its own line under it: a long request's, then a fast-mode one's. */}
-                {[long, fast].map((other, i, all) =>
+                {/* A row's other prices, each on its own line under it: a long request's, a fast-mode one's, then each service tier's
+                    in the server's order ("in fast mode", "in fast mode, over 272K input tokens", "in flex mode", …). */}
+                {[long, fast, ...tiers].map((other, i, all) =>
                   other ? (
                     <tr key={other.when} className={all.slice(i + 1).some(Boolean) ? "st-long st-has-long" : "st-long"}>
                       <th scope="row" aria-label={`${label}, ${other.when}`}>
@@ -325,6 +326,13 @@ function Prices({ body }: { body: SettingsBody }) {
           </tbody>
         </table>
       </div>
+      {/* What an unrecorded tier costs, shown where a tier line is. */}
+      {body.prices.rows.some((r) => r.tiers?.length) ? (
+        <div className="st-row">
+          <span>Tiers</span>
+          <span className="st-value">Codex requests are priced at the tier Codex recorded for them; a request with no recorded tier, at the standard rate.</span>
+        </div>
+      ) : null}
       {body.unpricedModels.length ? (
         <div className="st-row">
           <span>No price</span>

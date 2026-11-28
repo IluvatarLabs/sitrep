@@ -4,8 +4,10 @@
 
 ```
  laptop        Claude Code ── plugin ───────────────┐
- workstation   Codex ──────── plugin + reporter ────┼──▶  SITREP server  ──▶  your browser
- server        Hermes ─────── read-only sidecar ────┘     (Node, SQLite)      (live)
+ workstation   Codex ──────── plugin + reporter ────┤
+               OpenCode ───── reporter ─────────────┼──▶  SITREP server  ──▶  your browser (live)
+               Pi ─────────── extension ────────────┤     (Node, SQLite)  ──▶  your phone
+ server        Hermes ─────── read-only sidecar ────┘
 ```
 
 | Piece | Where it runs | What it does |
@@ -15,9 +17,13 @@
 | Claude Code's own telemetry | Each Claude Code session | Carries the session's usage to the server, one event per API request. The installer turns it on |
 | The Codex plugin, `sitrep-codex`, and `codex-reporter` | Each machine that runs Codex | The plugin's hooks write to a local spool; the reporter service reads the spool, Codex's session files and the Codex daemon, and sends the reports |
 | `hermes-reporter` | Beside Hermes, as a sidecar | Reads Hermes's own store read-only and reports its sessions. It never answers |
+| `opencode-reporter` | Each machine that runs OpenCode | Follows OpenCode's background service through OpenCode's own client and reports its sessions, their asks and their answers |
+| The Pi extension, `pi-reporter` | Inside each Pi session | Reports the session from inside Pi. It never answers |
 | The dashboard | Your browser | Served by the server and updated live |
+| The phone page | Your phone, served by the server at `/phone/` | The sessions that need you, each ask and its answer. It installs on the home screen and is notified when a session starts needing you |
+| The agent tools | The server, at `/api/fleet/mcp` | Two read-only tools an agent in Claude Code or Codex can call: what the fleet is doing, and one session's detail |
 
-The reporters' only network connection is outbound, to the server.
+The reporters connect out to the server, and to nothing else off their machine.
 
 ## A session
 
@@ -45,15 +51,19 @@ thresholds, are settings.
 ## Answering
 
 When a session asks for a permission, an answer or a plan approval, its reporter announces the ask and waits on the
-server for the answer. Signed in, you answer in the dashboard, and the reporter gives the session exactly that answer.
-You can still answer in the terminal: the first answer wins, and the dashboard says what became of yours.
+server for the answer. Signed in, you answer in the dashboard or on the phone page, and the reporter gives the session
+exactly that answer. You can still answer in the terminal: the first answer wins, and the dashboard says what became of
+yours.
 
 - **Claude Code** sessions are answered through the plugin.
 - **Codex** sessions running in Codex's managed daemon on that machine are answered through it. The others (`codex exec`,
   a desktop-app local project, a machine without the daemon) are shown, not answered.
-- **Hermes** sessions are shown, not answered.
+- **OpenCode** sessions, which the reporter sees only in OpenCode's background service, are answered through it: Allow
+  once, Deny with or without a reason, and OpenCode's questions.
+- **Pi** and **Hermes** sessions are shown, not answered.
 
-Where a session can be answered you can also send it a message or `/compact`; a Claude Code session also takes `/clear`.
+Where a Claude Code or Codex session can be answered you can also send it a message or `/compact`; a Claude Code session
+also takes `/clear`. An OpenCode session takes neither from the dashboard: type them in OpenCode.
 
 That is all SITREP does to a session. It never controls a terminal, and never starts, stops or restarts one.
 
@@ -61,7 +71,9 @@ That is all SITREP does to a session. It never controls a terminal, and never st
 
 - **Claude Code:** every API request is counted once, from Claude Code's own telemetry, so the figure covers its side
   requests too. A fast-mode request is priced at the model's fast rate.
-- **Codex:** from the usage Codex records for each response in its session files.
+- **Codex:** from the usage Codex records for each response in its session files, at the tier Codex recorded for it
+  (fast, flex or ultrafast); a response with no recorded tier is priced at the standard rate.
+- **OpenCode, Pi and Hermes:** from the tokens each records per model.
 
 The server prices the tokens with LiteLLM's public price table, plus your own overrides. Every cost is an estimate and
 is marked "est.". Plan windows show each provider's limits as the harness reports them.
@@ -92,11 +104,22 @@ SITREP is built for one person on a trusted LAN.
   view closes that.
 - One admin secret does everything else: the reporters send it with their reports, and you sign in with it to answer a
   session, change a setting, leave feedback, claim or close an issue, export, and read kept text.
-- From outside the LAN, reach it through an SSH tunnel.
+- From outside the LAN, reach it through an SSH tunnel. A phone reaches the phone page over your own private network
+  through a TLS proxy on the server's machine, such as Tailscale Serve; the server believes a proxy's forwarded headers
+  only when the proxy runs on that machine.
 
 [Operations: Security](OPERATIONS.md#security-one-owner-one-secret) has the detail and the ways to narrow it.
 
 ## What it reaches on the internet
 
-The server fetches LiteLLM's public price table. The dashboard page loads its fonts from Google Fonts. Nothing about
-your sessions goes anywhere but your server.
+The server fetches LiteLLM's public price table. The dashboard and the phone page load their fonts from Google Fonts.
+
+Two things carry facts about your sessions beyond your server:
+
+- **Notifications on the phone page,** once you turn them on. For each session that starts needing you, the server sends
+  a notice (the session's name, its project and its machine) to the push service your browser uses (Google's, Apple's
+  or Mozilla's), encrypted so that only your device can read it. The push service sees where it goes, how big it is and
+  when. Your phone's own settings decide whether its lock screen shows the text.
+- **The agent tools,** when an agent in Claude Code or Codex calls them ([Agent tools](OPERATIONS.md#agent-tools)).
+
+Nothing else about your sessions goes anywhere but your server.

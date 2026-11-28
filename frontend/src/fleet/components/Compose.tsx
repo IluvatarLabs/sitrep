@@ -15,12 +15,16 @@ export const commandsOf = (p: ProviderName): readonly SlashCommand[] => (isKnown
 /**
  * Where a session that can't take this from here is answered, one line, with why on hover: answering is off, or the session
  * is answered in the Codex app or its terminal (a `claude -p` run takes no answers at all). A harness the console has no entry
- * for (Hermes) is only observed: it is answered in its own app. On a server with no admin secret answering is off for want of
- * one, not by a setting: OffNote says that on hover instead.
+ * for is answered in its own app: one whose reporter takes its asks but has no limit to name (`managed`: OpenCode)
+ * takes no message from here; any other (`observe-only`: Hermes, Pi; or one whose answers cannot reach it) is only observed.
+ * On a server with no admin secret answering is off for want of one, not by a setting: OffNote says that on hover instead.
  */
 function offWords(edge: "off" | "cant", reason: CantReason, machine: string, app: string, provider: ProviderName): { head: string; why: string } {
   if (edge === "off") return { head: "Answering is off", why: "The server's answering or activity feed setting, or this session's respond option, is off." };
-  if (!isKnownProvider(provider)) return { head: `Answer in ${app}`, why: `The dashboard observes ${app} sessions; it does not answer them.` };
+  if (!isKnownProvider(provider)) {
+    const why = reason === "managed" ? `The dashboard answers this ${app} session's permission requests and questions; messages are typed in ${app}.` : `The dashboard observes ${app} sessions; it does not answer them.`;
+    return { head: `Answer in ${app}`, why };
+  }
   switch (reason) {
     case "outdated": {
       // The Update command's installer runs `claude plugin update`, which asks for a restart ("Restart to apply changes"); a
@@ -126,6 +130,7 @@ export function Compose(props: ComposeProps) {
   const { name, pending, commands, draft, busy } = props;
   const [highlight, setHighlight] = useState(0);
   const { word, known, matches } = readSlash(draft, commands);
+  const hint = placeholderFor(pending, name);
 
   // One line above the box at most: the confirmation, else what is wrong with the command typed, else what a reply does.
   let note = null;
@@ -195,11 +200,12 @@ export function Compose(props: ComposeProps) {
           {props.error}
         </div>
       ) : null}
-      <div className="compose-row">
+      {/* The hint again while the box is empty, for the phone page's copy that holds the box open in WebKit (phone.css). */}
+      <div className="compose-row" data-hint={draft ? undefined : hint}>
         <textarea
           className="compose-box"
           aria-label={`Message to ${name}`}
-          placeholder={placeholderFor(pending, name)}
+          placeholder={hint}
           rows={1}
           value={draft}
           data-keeps-tab={matches.length > 0 ? "" : undefined}

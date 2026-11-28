@@ -77,6 +77,22 @@ export function lostWords(loaded: boolean, since?: string): { head: string; rest
   return { head: "Connection to the server lost.", rest: `Retrying; the figures are frozen ${since ? `since ${since}` : "until it reconnects"}.` };
 }
 
+/**
+ * The strip while the stream is lost, in the notice's words (lostWords), on the desk and on the phone page: `loaded` once a first
+ * snapshot came.
+ */
+export function LostStrip({ loaded }: { loaded: boolean }) {
+  const { head, rest } = lostWords(loaded);
+  return (
+    <div className="shell-strip">
+      <Station kind="failed" />
+      <span className="shell-strip-text">
+        <b>{head}</b> {rest}
+      </span>
+    </div>
+  );
+}
+
 /** The stream's state, opening Machines. */
 export function StreamPill({ phase }: { phase: Phase }) {
   const { word, mark } = STREAM[phase];

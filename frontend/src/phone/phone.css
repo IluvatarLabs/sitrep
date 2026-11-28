@@ -1,0 +1,172 @@
+/* The phone page (PhoneApp.tsx), designed at 390 px wide and checked at 360 and 430, in both themes. The band
+   and the foot sit on the frame, the list or the ask on the sheet between them, and only the list or the ask scrolls: the page
+   never does (shell.css keeps html and body still). The answer panel's body keeps its own styles (shell/answer.css), so the
+   page's gutter is that body's 24 px, and the list, the panel's head and the body line up. Tokens only (ui/tokens.css); every
+   rule that meets a shared one is under .phone, so it wins whatever order the sheets load in. */
+
+/* The window's visible height, so a phone's own bars never cover the foot or the message box. */
+.phone .shell {
+  height: 100dvh;
+}
+
+/* The band: the mark and the name, as the console's brand row (48 px). */
+.phone-band {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--s2);
+  height: 48px;
+  padding: 0 var(--s5);
+  font-size: var(--t-md);
+  font-weight: 700;
+  line-height: var(--lh-md);
+  border-bottom: 1px solid var(--rule);
+}
+
+/* The list or the ask: what the band and the foot leave. */
+.phone-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--sheet);
+}
+.phone .ctl-list-h {
+  flex: none;
+  margin: 0;
+  padding: var(--s3) var(--s5);
+  font-size: var(--t-md);
+  font-weight: 600;
+  line-height: var(--lh-md);
+}
+.phone-rows {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  scrollbar-color: var(--control) transparent;
+}
+
+/* A row: one link, its lines a rule apart from the next row. */
+.phone-row {
+  display: grid;
+  gap: var(--s1);
+  padding: var(--s3) var(--s5);
+  color: var(--ink);
+  text-decoration: none;
+  border-top: 1px solid var(--rule);
+}
+.phone-row:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+.phone-row-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  min-width: 0;
+}
+/* The wait as a clock, the row's largest figure, as in Needs you. */
+.phone-clock {
+  flex: none;
+  font: 600 var(--t-clock) / var(--lh-clock) var(--font-mono);
+  white-space: nowrap;
+}
+.phone-who {
+  display: flex;
+  min-width: 0;
+  font-weight: 600;
+}
+.phone-meta {
+  font-size: var(--t-xs);
+  line-height: var(--lh-xs);
+  color: var(--muted);
+}
+/* The wait's own words, two lines at most. */
+.phone-text {
+  display: -webkit-box;
+  overflow: hidden;
+  font: 400 var(--t-xs) / var(--lh-xs) var(--font-mono);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* The ask: the docked panel fills the sheet (not .ui-panel's 100 %, which would push its foot off the window), its head inset
+   as the raised answer panel's is (ui.css .ui-panel--modal), so it lines up with the body. */
+.phone .phone-ask {
+  flex: 1;
+  height: auto;
+}
+.phone .phone-ask .ui-panel-head {
+  padding: var(--s3) var(--s3) var(--s3) var(--s5);
+}
+.phone-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s1) var(--s3);
+}
+.phone-gone {
+  margin: 0;
+  padding: var(--s4) var(--s5);
+  color: var(--muted);
+}
+
+/* The foot: the switch and any refusal, then the sign-in. */
+.phone-foot {
+  display: grid;
+  flex: none;
+  gap: var(--s3);
+  padding: var(--s3) var(--s5) var(--s4);
+  border-top: 1px solid var(--rule);
+}
+
+/* Text fields at 16 px or more (here the 18 px step): iOS Safari zooms into a smaller one when it takes focus. */
+.phone :is(input:not([type="radio"], [type="checkbox"]), textarea) {
+  font-size: var(--t-lg);
+  line-height: var(--lh-lg);
+}
+
+/* Every control at least 44 px tall, the hit region Apple's Human Interface Guidelines ask of a button (44 × 44 pt), and the
+   close button square. A choice's radio takes the tap through its label, which is taller. The switch keeps its drawn size
+   and takes the taps of the 44 × 44 around it. */
+.phone :is(button, input, textarea, select):not(.ui-switch, [type="radio"], [type="checkbox"]) {
+  min-height: 44px;
+}
+.phone .ui-panel-close {
+  min-width: 44px;
+}
+.phone .ui-switch::before {
+  content: "";
+  position: absolute;
+  inset: -15px -8px;
+}
+
+/* The message box's whole hint. WebKit sizes an empty box to its hint without the box's padding and border (field-sizing:
+   content; Playwright's WebKit 27.2 and iOS 26.5's Safari), so the hint's last line is cut off. A hidden copy of the hint in
+   the box's grid cell, with the box's type, padding and border, holds the cell open: the grid fallback for auto-growing text
+   areas. Chromium's box already fits its hint, so its size does not change. */
+.phone .compose-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.phone .compose-row::before {
+  content: attr(data-hint);
+  grid-area: 1 / 1;
+  max-height: 160px;
+  padding: var(--s1) var(--s2);
+  font-size: var(--t-lg);
+  line-height: var(--lh-lg);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  border: 1px solid;
+  visibility: hidden;
+}
+.phone .compose-box {
+  grid-area: 1 / 1;
+  align-self: stretch;
+}

@@ -38,6 +38,9 @@ export interface GraphNode {
   title: string;
 }
 
+/** What the layout reads of a node, and all a layout request posts to the worker (layout.worker.ts): never its session or agent. */
+export type LayoutNode = Pick<GraphNode, "id" | "kind" | "parent" | "R" | "name" | "sub" | "room" | "provider">;
+
 export interface Graph {
   nodes: GraphNode[];
   /** Messages between two loops of a session in the last 30 minutes, one per pair of drawn nodes. */
@@ -212,7 +215,7 @@ export const MAX_K = 8;
 /**
  * The scales a layout is made for, each a fifth below the last: a fresh layout takes the largest at which its labels fit, no
  * smaller than K_FLOOR, where a session's disc is 16 px across, the size of the UI's state marks (ui/Station). Below the floor
- * only the last label level goes, down to MIN_K.
+ * only the last two levels go: the last named one as far as its names fit, then the one without sessions' names, down to MIN_K.
  */
 const LADDER = [1, 0.8, 0.64, 0.512, 0.41, 0.328, 0.262, MIN_K];
 const K_FLOOR = 0.5;
@@ -228,25 +231,30 @@ export interface Form {
   sub: boolean;
 }
 
-/** What a layout reserves room for, most detail first: agents' and folds' labels give way first, then the second line, then the name's length. */
-const LEVELS: readonly { agents: boolean; form: Form }[] = [
+/**
+ * What a layout reserves room for, most detail first: agents' and folds' labels give way first, then the second line, then the
+ * name's length, then, for a fleet too big for its sessions' names at MIN_K, the names themselves: each is then
+ * drawn from the zoom where it has room (zooms), or while its session is hovered, focused or picked (GraphLayout).
+ */
+const LEVELS: readonly { agents: boolean; form: Form | null }[] = [
   { agents: true, form: { chars: 28, sub: true } },
   { agents: false, form: { chars: 28, sub: true } },
   { agents: false, form: { chars: 28, sub: false } },
   { agents: false, form: { chars: 18, sub: false } },
   { agents: false, form: { chars: 12, sub: false } },
+  { agents: false, form: null },
 ];
 /** The lengths a name is cut to. */
 const CHARS = [12, 18, 28, Infinity];
 
 /** A node's label in a form: a hub's and a fold's always with their second line. */
-export function labelOf(n: GraphNode, f: Form): { name: string; sub: string | null; room: string | null } {
+export function labelOf(n: LayoutNode, f: Form): { name: string; sub: string | null; room: string | null } {
   const two = n.kind === "hub" || n.kind === "fold" || f.sub;
   return { name: cut(n.name, f.chars), sub: two ? n.sub : null, room: two ? n.room : null };
 }
 
 /** A label's width and height on screen, px: names 14 px on a 20 px line, second lines 13 px (graph.css). */
-export function labelSize(n: GraphNode, f: Form): [number, number] {
+export function labelSize(n: LayoutNode, f: Form): [number, number] {
   const l = labelOf(n, f);
   const fold = n.kind === "fold";
   return [Math.ceil(Math.max(textW(l.name, fold ? 13 : 14, !fold), l.room ? textW(l.room, 13) + (n.provider ? LOGO : 0) : 0)), fold ? 18 : l.room ? 38 : 20];
@@ -256,7 +264,7 @@ export function labelSize(n: GraphNode, f: Form): [number, number] {
  * A node's label at a level: the form the layout reserves room for (an agent's or fold's at the first level only), and each
  * richer form after it, the name longer, then the second line, each drawn from the zoom where it has room (`zooms`).
  */
-export function formsOf(n: GraphNode, level: number): { base: Form | null; more: Form[] } {
+export function formsOf(n: LayoutNode, level: number): { base: Form | null; more: Form[] } {
   const L = LEVELS[level]!;
   if (n.kind === "centre") return { base: null, more: [] };
   if (n.kind === "hub") return { base: { chars: 28, sub: true }, more: [...n.name].length > 28 ? [{ chars: Infinity, sub: true }] : [] };
@@ -265,8 +273,9 @@ export function formsOf(n: GraphNode, level: number): { base: Form | null; more:
   const base = n.kind === "session" || L.agents ? L.form : null;
   const more: Form[] = [];
   const length = [...n.name].length;
-  // An agent with no room of its own starts at the second length; a name already whole gets no longer form.
-  let chars = base?.chars ?? 12;
+  // An agent with no room of its own starts at the second length, a session (at the last level) at the first, the cut the last
+  // named level reserves; a name already whole gets no longer form.
+  let chars = base?.chars ?? (n.kind === "session" ? 0 : 12);
   for (const c of CHARS) if (c > chars && (length > chars || (!base && !more.length))) more.push({ chars: (chars = c), sub: base?.sub ?? false });
   if (!base?.sub) more.push({ chars: Infinity, sub: true });
   return { base, more };
@@ -307,7 +316,7 @@ export interface Layout {
 }
 
 interface Sim extends SimulationNodeDatum {
-  n: GraphNode;
+  n: LayoutNode;
   x: number;
   y: number;
   up: Sim | null;
@@ -458,13 +467,13 @@ function settle(list: readonly Sim[], bound: Box, k: number): void {
  * a label keeps its size on screen and marks scale with the drawing to 100 % (GraphLayout), so on each side of 100 % every box
  * edge moves linearly with the zoom, and two boxes overlap on one interval of it.
  */
-function zooms(nodes: readonly GraphNode[], L: Layout): void {
+function zooms(nodes: readonly LayoutNode[], L: Layout): void {
   type Shape = { id: string; x: number; y: number; ax: number; ay: number; cx: number; cy: number; w: number; h: number; R: number; far: number; from: number };
-  const disc = (n: GraphNode, p: Placed): Shape => {
+  const disc = (n: LayoutNode, p: Placed): Shape => {
     const R = n.kind === "centre" ? L.Rc : n.R;
     return { id: n.id, x: p.x, y: p.y, ax: 0, ay: 0, cx: 0, cy: 0, w: 0, h: 0, R, far: R * 1.5, from: 0 };
   };
-  const label = (n: GraphNode, p: Placed, f: Form, from: number): Shape => {
+  const label = (n: LayoutNode, p: Placed, f: Form, from: number): Shape => {
     const [w, h] = labelSize(n, f);
     const [ax, ay] = sideBox(p.side, n.R + 6, 0, 0);
     const [bx, by] = sideBox(p.side, n.R + 6, w, h);
@@ -512,7 +521,7 @@ function zooms(nodes: readonly GraphNode[], L: Layout): void {
   };
   const RANK: Readonly<Record<GraphNode["kind"], number>> = { centre: 0, hub: 0, session: 0, agent: 1, fold: 2 };
   const drawn: Shape[] = [];
-  const asked: { n: GraphNode; p: Placed; f: Form; i: number }[] = [];
+  const asked: { n: LayoutNode; p: Placed; f: Form; i: number }[] = [];
   for (const n of nodes) {
     const p = L.at.get(n.id)!;
     const { base, more } = formsOf(n, L.level);
@@ -553,12 +562,14 @@ const CHARGE: Readonly<Record<GraphNode["kind"], number>> = { centre: 400, hub: 
  * node, `fx`, `fy`); a node whose label changed size is held the same way and moves only if its new label needs room; only a
  * node new to the graph is placed, starting beside its parent. When that no longer fits inside the bound, or the pane is
  * another size, the graph is laid out afresh: the most detailed label level whose area test passes at a scale on LADDER no
- * smaller than K_FLOOR, checked by laying it out (a layout that spills tries the next level). The last level goes on down
- * LADDER while it spills; at MIN_K its bound grows to the area the fleet needs, and what still spills is kept in the bound, so
- * a fleet too big for the pane is panned, and the next update holds it rather than laying it out again. With `keep` (the
- * owner has moved the view) the last layout is held whatever the pane and however far new nodes spill.
+ * smaller than K_FLOOR, checked by laying it out (a layout that spills tries the next level). The last named level goes on
+ * down LADDER while it spills, at every scale its area test passes; past that the last level, without sessions' names, does
+ * too, and at MIN_K its bound grows to the area the fleet needs, and what still spills is kept in the bound, so a fleet too
+ * big for the pane is panned, and the next update holds it rather than laying it out again. With `keep` (the owner has moved
+ * the view) the last layout is held whatever the pane and however far new nodes spill. Pure, so it runs in a worker
+ * (layout.worker.ts) on the nodes' LayoutNode fields alone.
  */
-export function layoutGraph(nodes: readonly GraphNode[], pane: { w: number; h: number }, last: Layout | null, keep = false): Layout {
+export function layoutGraph(nodes: readonly LayoutNode[], pane: { w: number; h: number }, last: Layout | null, keep = false): Layout {
   let out = last && (keep || holds(last, pane)) ? place(nodes, last.pane, last.Rc, last.level, last.k, last.bound, last.at) : null;
   if (!out || (!keep && !holds(out, pane))) {
     const Rc = Math.max(40, Math.min(56, Math.round(Math.min(pane.w, pane.h) * 0.09)));
@@ -571,7 +582,8 @@ export function layoutGraph(nodes: readonly GraphNode[], pane: { w: number; h: n
       // The room marks and labels take on screen at scale k, the marks scaled with it and each label at its own size.
       const need = (k: number) => sizes.reduce((sum, [cr, s]) => sum + (2 * cr * k + (s ? s[0] : 0) + 14 * k) * (Math.max(2 * cr * k, s ? s[1] : 0) + 14 * k), 0) * SLACK;
       const end = level === LEVELS.length - 1;
-      const ks = end ? LADDER.filter((s) => need(s) <= room || s === MIN_K) : LADDER.filter((s) => s >= K_FLOOR && need(s) <= room).slice(0, 1);
+      const named = level === LEVELS.length - 2;
+      const ks = end ? LADDER.filter((s) => need(s) <= room || s === MIN_K) : named ? LADDER.filter((s) => need(s) <= room) : LADDER.filter((s) => s >= K_FLOOR && need(s) <= room).slice(0, 1);
       for (const k of ks) {
         const g = k === MIN_K ? Math.max(1, Math.sqrt(need(k) / room)) : 1;
         const [w, h] = [((pane.w - 2 * PAD) / 2 / k) * g, ((pane.h - TOP - PAD) / 2 / k) * g];
@@ -586,7 +598,7 @@ export function layoutGraph(nodes: readonly GraphNode[], pane: { w: number; h: n
   return out!;
 }
 
-function place(nodes: readonly GraphNode[], pane: { w: number; h: number }, Rc: number, level: number, k: number, bound: Box, before: ReadonlyMap<string, Placed>): Layout {
+function place(nodes: readonly LayoutNode[], pane: { w: number; h: number }, Rc: number, level: number, k: number, bound: Box, before: ReadonlyMap<string, Placed>): Layout {
   const ex = Math.min(1.7, Math.max(1, Math.sqrt(pane.w / pane.h)));
   const byId = new Map<string, Sim>();
   const list = nodes.map((n): Sim => {

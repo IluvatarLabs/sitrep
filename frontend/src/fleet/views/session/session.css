@@ -299,6 +299,10 @@ td.sv-n { font-variant-numeric: tabular-nums; }
 /* The loops down the left (their names fixed while the plot pans), the plot on the right. */
 .sv-tl { --tl-label: clamp(200px, 22%, 320px); display: grid; grid-template-columns: var(--tl-label) minmax(0, 1fr); border-block: 1px solid var(--rule); }
 .sv-tl-labels { min-width: 0; border-right: 1px solid var(--rule); }
+/* The header and the axis (Timeline.tsx Axis) stick to the top of the page's one scroller, the sheet, while the rows scroll
+   under them; each leaves with the last row, its column spanning them all. */
+.sv-tl-lhead,
+.sv-tl-axis { position: sticky; top: 0; z-index: 2; background: var(--sheet); }
 .sv-tl-lhead {
   box-sizing: border-box;
   display: flex;
@@ -325,8 +329,15 @@ td.sv-n { font-variant-numeric: tabular-nums; }
   text-align: left;
 }
 button.sv-tl-row { cursor: pointer; }
-/* A row a pick brings into view keeps the sticky message box's height clear below it (--sv-foot-h, set by the page). */
+/* A row a pick brings into view keeps the sticky message box's height clear below it (--sv-foot-h, set by the page), and a
+   Timeline row the sticky axis's height above it (Timeline.tsx AXIS_H, 26 px). */
 .sv-tl-row, .ag-row, .tn-row { scroll-margin-block-end: calc(var(--sv-foot-h, 0px) + var(--s2)); }
+.sv-tl-row { scroll-margin-block-start: calc(26px + var(--s2)); }
+/* While a Timeline shows (the live page and History's stored one), the sheet, its scroller, also keeps the sticky axis's height
+   clear at its top (WCAG technique C43). Firefox scrolls a focused element only when no more than a line of it shows inside
+   the sheet less scroll-padding and scroll-margin together (Firefox PresShell.cpp ComputeNeedToScroll), so a Tab-focused row
+   the axis half covered stayed there; with both, it moves. A row a pick brings up into view lands 34 px below the axis. */
+.shell-sheet:has(.sv-tl) { scroll-padding-top: 26px; }
 button.sv-tl-row:hover { background: var(--band); }
 .sv-tl-row[aria-current="true"] { background: var(--frame-on); }
 .sv-tl-row.flash { background: var(--selection); }
@@ -342,9 +353,11 @@ button.sv-tl-row:hover { background: var(--band); }
 .sv-tl-meta .station-word { gap: var(--s1); min-width: 0; overflow: hidden; }
 .sv-tl-meta .sv-num { flex: none; color: var(--muted); }
 
-.sv-tl-plot { min-width: 0; overflow: hidden; }
-.sv-plot { display: block; overflow: hidden; cursor: grab; user-select: none; -webkit-user-select: none; }
-.sv-plot:active { cursor: grabbing; }
+/* clip, not hidden: a hidden box is a scroll container, and the axis would stick to it instead of the sheet (CSS Overflow 3
+   §3.1). The column takes the gestures (Timeline.tsx useTimeView), the axis's and the rows' alike. */
+.sv-tl-plot { min-width: 0; overflow: clip; cursor: grab; user-select: none; -webkit-user-select: none; }
+.sv-tl-plot:active { cursor: grabbing; }
+.sv-plot { display: block; overflow: hidden; }
 .sv-grid { stroke: var(--rule); stroke-width: 1; pointer-events: none; }
 .sv-axis-rule { stroke: var(--rule); stroke-width: 1; pointer-events: none; }
 .sv-tick { fill: var(--muted); font: var(--t-xs) var(--font-mono); dominant-baseline: middle; pointer-events: none; }

@@ -138,10 +138,11 @@ function AskForm({ detail, provider, choices, choose, backOnly, app, agent, busy
 // ---- one session's answer, message box and activity ------------------------------------------------------------------------
 
 /**
- * `escape` is set to what Escape does here first: it cancels an open /clear confirmation (true) before the panel closes.
- * `feedOpen`: whether the Activity section is open, the panel's to keep (it holds across the waits it steps through).
+ * The answer panel's body, also the phone page's ask view. `escape` is set to what Escape does here first: it
+ * cancels an open /clear confirmation (true) before the panel closes. `feedOpen`: whether the Activity section is open, the
+ * panel's to keep (it holds across the waits it steps through).
  */
-function AnswerBody(props: { s: SessionView; now: number; serverFeedOn: boolean; escape: MutableRefObject<() => boolean>; feedOpen: boolean; onFeedOpen: (open: boolean) => void }) {
+export function AnswerBody(props: { s: SessionView; now: number; serverFeedOn: boolean; escape: MutableRefObject<() => boolean>; feedOpen: boolean; onFeedOpen: (open: boolean) => void }) {
   const { s, now, serverFeedOn, escape, feedOpen, onFeedOpen } = props;
   const ctx = useRespond()!;
   const me = ctx.me;
@@ -150,6 +151,10 @@ function AnswerBody(props: { s: SessionView; now: number; serverFeedOn: boolean;
   const kind = ask?.kind ?? null;
   const verdict = canAnswer(s, kind);
   const edge: "off" | "cant" | null = !ctx.settingsOn || !me?.enabled ? "off" : verdict === "ok" ? null : verdict;
+  // The message box follows the session page's rule (PageComposer: canAnswer(s, null)), so a session that takes no message
+  // (OpenCode) is never offered it; an ask that can't be answered here keeps its note in the box's place.
+  const toMessage = canAnswer(s, null);
+  const boxEdge = edge ?? (toMessage === "ok" ? null : toMessage);
   const { name: agent, app } = providerInfo(s.provider);
   const commands = commandsOf(s.provider);
   const active = s.status !== "done";
@@ -200,7 +205,7 @@ function AnswerBody(props: { s: SessionView; now: number; serverFeedOn: boolean;
     if (frame === "form") {
       shown = { also: ALSO_IN_TERMINAL, body: <AskForm detail={current} provider={s.provider} choices={choices} choose={choose} backOnly={kind === "plan" && planBackOnly(s)} app={app} agent={agent} busy={busy} answer={answer} /> };
     } else {
-      const r = receiptOf(frame, { detail: current, s: seen, now: at, app, agent });
+      const r = receiptOf(frame, { detail: current, s: seen, now: at, app, agent, noMessageBox: boxEdge !== null });
       if (r) shown = { also: r.also, body: <ReceiptBlock r={r} busy={busy} onDiscard={(id) => void run(() => ctx.api.discard(id))} /> };
     }
     if (shown) {
@@ -214,7 +219,7 @@ function AnswerBody(props: { s: SessionView; now: number; serverFeedOn: boolean;
 
   // ---- the message box ----
   let compose: ReactNode = null;
-  if (edge) compose = <OffNote edge={edge} reason={cantReason(s)} machine={s.machine.name} app={app} provider={s.provider} />;
+  if (boxEdge) compose = <OffNote edge={boxEdge} reason={cantReason(s)} machine={s.machine.name} app={app} provider={s.provider} />;
   else if (signedIn) {
     // A message replaces the open ask only while its form shows and the ask takes a reply.
     const pending = replyable ? (detail?.ask.kind ?? null) : null;
@@ -259,6 +264,37 @@ function AnswerBody(props: { s: SessionView; now: number; serverFeedOn: boolean;
 }
 
 // ---- the panel ---------------------------------------------------------------------------------------------------------
+
+/**
+ * An answer view's head: who asks, as its title (the session, then the agent when one of its agents asked rather than its main
+ * loop), and where it runs and on what (the machine with its OS, the model with its effort). The drawer's and the phone page's.
+ */
+export function askHead(s: SessionView): { title: ReactNode; where: ReactNode[] } {
+  const ask = shownAsk(s);
+  const asking = ask?.agentId ? s.agents.find((a) => a.id === ask.agentId) : undefined;
+  const title = (
+    <>
+      {s.name}
+      {asking ? (
+        <>
+          <span className="answer-crumb" aria-hidden="true">
+            ›
+          </span>
+          <span className="ui-vh">, asked by </span>
+          {asking.name ?? asking.description}
+        </>
+      ) : null}
+    </>
+  );
+  const where = [
+    <span key="machine" className="answer-machine">
+      {osLogo(s.machine.os)}
+      {s.machine.name}
+    </span>,
+    <ModelChip key="model" provider={s.provider} family={s.modelFamily} model={s.model} effort={s.effort} />,
+  ];
+  return { title, where };
+}
 
 /**
  * Where up and down are the element's own: a field, a select, a choice list, tabs, a menu, or a region focused to scroll it
@@ -320,31 +356,7 @@ export function AnswerDrawer({ s, now, serverFeedOn, leaving = false, waits }: {
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [ctx, prev, next]);
 
-  // Who asks: the session, then the agent when one of its agents asked rather than its main loop.
-  const ask = shownAsk(s);
-  const asking = ask?.agentId ? s.agents.find((a) => a.id === ask.agentId) : undefined;
-  const title = (
-    <>
-      {s.name}
-      {asking ? (
-        <>
-          <span className="answer-crumb" aria-hidden="true">
-            ›
-          </span>
-          <span className="ui-vh">, asked by </span>
-          {asking.name ?? asking.description}
-        </>
-      ) : null}
-    </>
-  );
-  // Where it runs and on what: the machine with its OS, and the model with its effort.
-  const where = [
-    <span key="machine" className="answer-machine">
-      {osLogo(s.machine.os)}
-      {s.machine.name}
-    </span>,
-    <ModelChip key="model" provider={s.provider} family={s.modelFamily} model={s.model} effort={s.effort} />,
-  ];
+  const { title, where } = askHead(s);
   const sub = (
     <div className="answer-sub">
       <Dots items={where} />

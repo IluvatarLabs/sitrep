@@ -1,24 +1,46 @@
-// Add a machine, on the one panel: pick the OS and the harnesses, then the numbered steps with Copy, the install pointed at this
-// page's origin (OPERATIONS Add a machine). It watches the live machine list and says when a new machine reports.
-import { useId, useState } from "react";
+// Add a machine, on the one panel: pick the OS and the harnesses, then the numbered steps with Copy: the one line that fetches
+// get.sh from this server and installs the picked harnesses pointed at this page's origin, then what each needs after it
+// (OPERATIONS Add a machine). It watches the live machine list and says when a new machine reports.
+import { useEffect, useId, useState } from "react";
+import type { SettingsBody } from "../../../../../server/src/fleet/protocol";
 import { IconCheck } from "../../components/Icons";
-import { PROVIDER } from "../../provider";
-import type { MachineView, Provider } from "../../types";
+import { providerInfo } from "../../provider";
+import type { MachineView } from "../../types";
 import { Panel } from "../../ui/Panel";
-import { cloneCommand, Command, installCommand, OsPicker, type Os } from "./commands";
+import { getJson } from "../settings/api";
+import { codexTools, Command, getCommand, HARNESSES, OsPicker, type Harness, type Os } from "./commands";
 
 /** The machine being added is most often the one the browser runs on. */
 const browserOs = (): Os => (/Mac/i.test(navigator.userAgent) ? "macos" : "linux");
+
+/** "Require sign-in to view", read once when the panel opens; null while unknown, and when the read fails. */
+function useSignInToView(): boolean | null {
+  const [on, setOn] = useState<boolean | null>(null);
+  useEffect(() => {
+    let current = true;
+    getJson<SettingsBody>("/settings").then(
+      (body) => current && setOn(body.settings.requireSignInToView),
+      () => undefined, // Unknown stays unknown: the Codex step's block works either way.
+    );
+    return () => {
+      current = false;
+    };
+  }, []);
+  return on;
+}
 
 export function AddMachine({ machines, onClose }: { machines: readonly MachineView[]; onClose: () => void }) {
   const titleId = useId();
   const harnessId = useId();
   const [os, setOs] = useState<Os>(browserOs);
-  const [picked, setPicked] = useState<Record<Provider, boolean>>({ claude: true, codex: true });
+  // Claude Code and Codex start picked, as before; OpenCode and Pi, which fewer machines run, unpicked.
+  const [picked, setPicked] = useState<Record<Harness, boolean>>({ claude: true, codex: true, opencode: false, pi: false });
+  const signInToView = useSignInToView();
   // The machines already known when the panel opened: the first one that is not is the new machine.
   const [known] = useState(() => new Set(machines.map((m) => m.id)));
   const arrived = machines.find((m) => !known.has(m.id));
-  const { claude, codex } = picked;
+  const { claude, codex, opencode, pi } = picked;
+  const origin = window.location.origin;
   return (
     <Panel modal title="Add a machine" titleId={titleId} onClose={onClose} className="mc-add">
       <div className="mc-add-body">
@@ -29,9 +51,11 @@ export function AddMachine({ machines, onClose }: { machines: readonly MachineVi
         <div className="ui-field-row">
           <span id={harnessId}>Harness</span>
           <div className="ui-segment-options" role="group" aria-labelledby={harnessId}>
-            {(["claude", "codex"] as const).map((p) => {
-              const { Logo, app } = PROVIDER[p];
-              const only = picked[p] && !picked[p === "claude" ? "codex" : "claude"];
+            {HARNESSES.map((p) => {
+              // Each named and marked as its cards show it.
+              const { Logo, app } = providerInfo(p);
+              // The last one picked stays picked.
+              const only = picked[p] && HARNESSES.every((q) => q === p || !picked[q]);
               return (
                 <button key={p} type="button" aria-pressed={picked[p]} disabled={only} onClick={() => setPicked({ ...picked, [p]: !picked[p] })}>
                   <Logo />
@@ -43,19 +67,16 @@ export function AddMachine({ machines, onClose }: { machines: readonly MachineVi
         </div>
         <ol className="mc-steps">
           <li>
-            <Command text={cloneCommand(codex)} />
-          </li>
-          <li>
-            <Command text={installCommand(claude, codex, window.location.origin)} />
-            <span className="mc-step-note">Paste the admin secret, then Ctrl-D</span>
+            <Command text={getCommand(HARNESSES.filter((p) => picked[p]), origin)} />
+            <span className="mc-step-note">Asks for the admin secret (not shown as you type), shows its plan, and applies on y</span>
           </li>
           {codex ? (
             <li className="mc-step-text">
               Codex hooks: <span className="mc-dim">trusted by the installer</span>
             </li>
           ) : null}
-          {/* Linger keeps a user service running after logout; codex-reporter is the only one a reporter machine has. */}
-          {codex && os === "linux" ? (
+          {/* Linger keeps a user service running after logout: codex-reporter and opencode-reporter each run as one. */}
+          {(codex || opencode) && os === "linux" ? (
             <li>
               <Command text="loginctl enable-linger $USER" />
             </li>
@@ -64,6 +85,17 @@ export function AddMachine({ machines, onClose }: { machines: readonly MachineVi
           {claude ? (
             <li>
               <Command label="Claude sessions already open" note="quit each, then resume it" text="claude --resume" />
+            </li>
+          ) : null}
+          {/* Pi loads a changed extension at /reload (pi docs/extensions.md:9): a session already open reports after it. */}
+          {pi ? (
+            <li>
+              <Command label="Pi sessions already open" note="run it in each" text="/reload" />
+            </li>
+          ) : null}
+          {codex ? (
+            <li>
+              <Command label="Codex agent tools" {...codexTools(origin, signInToView)} />
             </li>
           ) : null}
         </ol>

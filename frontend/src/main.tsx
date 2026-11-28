@@ -6,6 +6,10 @@ import { FleetApp } from "./fleet/FleetApp";
 const host = document.getElementById("root");
 if (!host) throw new Error("The page has no #root element.");
 
+// The service worker (public/sw.js) that shows a notice where `new Notification()` throws (attention.ts); browsers offer one
+// only in a secure context.
+if ("serviceWorker" in navigator) void navigator.serviceWorker.register("/sw.js");
+
 createRoot(host).render(
   <StrictMode>
     <FleetApp />

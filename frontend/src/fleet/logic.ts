@@ -1,8 +1,8 @@
 // The console's arithmetic, pure: the Fleet's filters and sorts, plans, agent counts and the agent tree, totals and times,
 // model names, and one effort order for both harnesses.
-import { familyName, MAIN_LOOP, modelIdName, modelVersion } from "../../../server/src/fleet/protocol";
+import { familyName, MAIN_LOOP, modelIdName, modelVersion, splitDetached, STATUS_FILTERS, type StatusFilter } from "../../../server/src/fleet/protocol";
 import { plural } from "./format";
-import { isHeadless, stateOf, STATE_WORD } from "./states";
+import { stateOf } from "./states";
 import type { AgentView, Plan, PlanStep, PlanStepView, PlanView, SessionView } from "./types";
 
 /** The main loop's row in the agent tree: the key the server gives it. */
@@ -14,9 +14,8 @@ export { MAIN_LOOP as ORCHESTRATOR_ROW };
 export const SORTS = { spend: "Spend", context: "Context", blowouts: "Auto-compacts", model: "Model", newest: "Newest", name: "Name" } as const;
 export type SortKey = keyof typeof SORTS;
 
-/** The Fleet's filters, by their labels: All, then each state in the state bar's order. */
-export const STATUS_FILTERS = { all: "All", ...STATE_WORD } as const;
-export type StatusFilter = keyof typeof STATUS_FILTERS;
+/** The Fleet's filters by their labels (All, then each state) and its set-aside of background sessions: protocol.ts's. */
+export { splitDetached, STATUS_FILTERS, type StatusFilter };
 
 /** A figure nobody reported sorts below every reported one. */
 const orLow = (n: number | null) => n ?? -1;
@@ -61,21 +60,6 @@ export function filterSessions(list: readonly SessionView[], { status, q }: { st
   const phrase = q.trim().toLowerCase();
   const text = (s: SessionView) => [s.name, s.project, s.git?.branch ?? "", s.machine.name].join("\n").toLowerCase();
   return list.filter((s) => matchesStatus(s, status) && (phrase === "" || text(s).includes(phrase)));
-}
-
-/**
- * Background sessions, set aside unless shown, still live and counted: a headless run (states.ts isHeadless), and a session nobody has been
- * attached to past its `hideAt` (detached), a background job (`claude --bg`) included, by that rule alone: one its owner
- * attaches to stays on the wall. One that never said is shown.
- */
-export function splitDetached(list: readonly SessionView[], now: number, show: boolean): Record<"shown" | "hidden", SessionView[]> {
-  const shown: SessionView[] = [];
-  const hidden: SessionView[] = [];
-  for (const s of list) {
-    const setAside = s.attached === false && s.hideAt !== null && now >= s.hideAt;
-    (isHeadless(s) || setAside ? hidden : shown).push(s);
-  }
-  return { shown: show ? [...list] : shown, hidden };
 }
 
 // ---- plans ------------------------------------------------------------------------------------------------------------

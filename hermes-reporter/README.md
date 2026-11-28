@@ -51,10 +51,10 @@ which builds this workspace).
 
 Before `docker run`:
 
-- The env file, `~/.sitrep/codex-reporter.env`, is the one `scripts/install.ts --codex` writes for codex-reporter.
-  The sidecar reads only `CODEX_REPORTER_SERVER_URL`, `CODEX_REPORTER_TOKEN` and `CODEX_REPORTER_CAPTURE` from it. On a
-  machine without codex-reporter nothing here writes it: give `--env-file` a file of your own with those `KEY=VALUE` lines
-  (the capture line only to change its default), values unquoted, mode `0600`.
+- The env file, `~/.sitrep/codex-reporter.env`, is the one `scripts/install.ts --codex` or `--opencode` writes for
+  codex-reporter and opencode-reporter. The sidecar reads only `CODEX_REPORTER_SERVER_URL`, `CODEX_REPORTER_TOKEN` and
+  `CODEX_REPORTER_CAPTURE` from it. On a machine with neither, nothing here writes it: give `--env-file` a file of your
+  own with those `KEY=VALUE` lines (the capture line only to change its default), values unquoted, mode `0600`.
 - The machine-id file (`~/.claude/sitrep-machine-id`, or under `$CLAUDE_CONFIG_DIR`) is made by codex-reporter
   or the Claude Code plugin, whichever first starts on the machine. On a machine with neither, nothing in this
   repository makes it before the sidecar runs; a reporter reads a file holding one line of 8 to 32 lowercase hex

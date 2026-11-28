@@ -23,8 +23,8 @@
     "costUsd": null,
     "tokens": { "input": 328000, "output": 41000, "cacheRead": 1512000, "cacheWrite": 0 },
     "usageByModel": [
-      { "model": "gpt-6-sol", "tier": "std", "tokens": { "input": 328000, "output": 41000, "cacheRead": 1512000, "cacheWrite": 0, "cacheWrite1h": 0 } },
-      { "model": "gpt-6-luna", "tier": "std", "tokens": { "input": 52000, "output": 6100, "cacheRead": 230000, "cacheWrite": 0, "cacheWrite1h": 0 } }
+      { "model": "gpt-6-sol", "tier": "std", "serviceTier": "standard", "tokens": { "input": 328000, "output": 41000, "cacheRead": 1512000, "cacheWrite": 0, "cacheWrite1h": 0 } },
+      { "model": "gpt-6-luna", "tier": "std", "serviceTier": "standard", "tokens": { "input": 52000, "output": 6100, "cacheRead": 230000, "cacheWrite": 0, "cacheWrite1h": 0 } }
     ],
     "rateLimits": [
       { "kind": "five_hour", "percentUsed": 41, "resetsAt": "2026-10-10T19:00:00Z", "measuredAt": "2026-10-10T16:59:48.000Z" },
@@ -99,7 +99,7 @@
       "context": { "tokens": 41000, "window": 272000, "percent": 11 },
       "tokens": { "input": 52000, "output": 6100, "cacheRead": 230000, "cacheWrite": 0 },
       "costUsdEst": null,
-      "usageByModel": [{ "model": "gpt-6-luna", "tier": "std", "tokens": { "input": 52000, "output": 6100, "cacheRead": 230000, "cacheWrite": 0, "cacheWrite1h": 0 } }],
+      "usageByModel": [{ "model": "gpt-6-luna", "tier": "std", "serviceTier": "standard", "tokens": { "input": 52000, "output": 6100, "cacheRead": 230000, "cacheWrite": 0, "cacheWrite1h": 0 } }],
       "skills": [], "lastTool": "Bash", "toolCalls": 9, "toolCounts": { "Bash": 9 }, "blowouts": 0, "toolFailures": null,
       "steps": { "done": 6, "total": null },
       "promptExcerpt": "Find every caller of the settlement retry helper and list them by module.",

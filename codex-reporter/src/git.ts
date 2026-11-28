@@ -1,6 +1,6 @@
 // Git state of a session's working directory (branch, worktree, ahead/behind, the dirty count, and the files changed since the
-// session began), read by running `git` in the thread's cwd. Every query runs as `git --no-optional-locks …`
-// (gitRunner) and is limited to 5 s; the parsers below are pure.
+// session began), read by running `git` in the thread's cwd, and the one poll every reporter runs (pollRepo). Every query runs as
+// `git --no-optional-locks …` (gitRunner) and is limited to 5 s; the parsers below are pure.
 import { execFile } from 'node:child_process';
 import path from 'node:path';
 import type { ChangedFile, FileStatus, FilesReport, GitInfo } from '../../server/src/fleet/protocol.js';
@@ -250,4 +250,58 @@ export async function placeOf(git: Git, cwd: string): Promise<{ projectRoot: str
   let projectRoot = commonDir || cwd;
   if (commonDir.endsWith('/.git')) projectRoot = commonDir.slice(0, commonDir.length - '/.git'.length);
   return { projectRoot, repoName: repoOf(await out(['config', '--get', 'remote.origin.url'])) ?? lastSegment(projectRoot) };
+}
+
+// ---- the poll -------------------------------------------------------------------------------------------
+
+/** What a session's git poll keeps: on codex-reporter's Session and opencode-reporter's Board, in pi-reporter's own object. */
+export interface GitHeld {
+  placeCwd: string | null;
+  projectRoot: string | null;
+  repoName: string | null;
+  git: GitInfo | null;
+  files: FilesReport | null;
+  gitBase: string | null;
+  /** Kept by codex-reporter's Session, which posts when it is set: set when the place changes and after each poll. */
+  dirty?: boolean;
+}
+
+/** The polls running: by session id where its base is saved (the session, whatever holds it now), else by holder. */
+const polling = new Set<string | GitHeld>();
+
+/**
+ * One git poll of `cwd` into `held`, skipped while one of the same session runs: the place when the folder changed, the branch
+ * and status, and the files changed since the base held, else the base `kept` across a restart under the session's id (saved.ts;
+ * codex-reporter and opencode-reporter keep one, pi-reporter does not), saved again when it differs. A failure rejects, for the
+ * caller to log, and leaves what was read.
+ */
+export async function pollRepo(held: GitHeld, cwd: string, kept?: { saved: { gitBases: Record<string, string>; save(): void }; id: string }): Promise<void> {
+  const key = kept?.id ?? held;
+  if (polling.has(key)) return;
+  polling.add(key);
+  try {
+    const git = gitRunner(cwd);
+    if (held.placeCwd !== cwd) {
+      const place = await placeOf(git, cwd);
+      held.placeCwd = cwd;
+      held.projectRoot = place.projectRoot;
+      held.repoName = place.repoName;
+      if (held.dirty !== undefined) held.dirty = true;
+    }
+    held.git = await readGit(git, cwd);
+    const changes = await readChanges(git, cwd, held.gitBase ?? kept?.saved.gitBases[kept.id] ?? null);
+    // The commit HEAD is at, from the `rev-parse HEAD` the files read already runs; unknown when that read failed.
+    if (held.git) held.git.commit = changes?.head ?? null;
+    if (changes) {
+      held.files = changes.files;
+      if (kept && changes.base !== kept.saved.gitBases[kept.id]) {
+        kept.saved.gitBases[kept.id] = changes.base;
+        kept.saved.save();
+      }
+      held.gitBase = changes.base;
+    } else if (!held.git) held.files = null;
+    if (held.dirty !== undefined) held.dirty = true;
+  } finally {
+    polling.delete(key);
+  }
 }

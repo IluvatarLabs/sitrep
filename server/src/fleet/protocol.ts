@@ -1,7 +1,8 @@
 // SITREP report contract.
 //
 // What a reporter POSTs to /api/fleet/report (a Report) and gets back (a ReportReply), the asks and answers of responding,
-// the view types the UI reads, and the hand-written validator the server runs on every untrusted body. It covers both
+// the view types the UI reads and the rules it reads a session by (its state, whether it needs you, its wait and problems),
+// and the hand-written validator the server runs on every untrusted body. It covers both
 // providers (Claude and Codex): Codex ask shapes, observe-only sessions, liveness and edit facts, machine views and agent
 // messages.
 //
@@ -85,11 +86,29 @@ export type UsageTokens = TokenCounts & { cacheWrite1h: number };
  * rate at any prompt length.
  */
 const USAGE_TIERS = ['std', 'long', 'fast'] as const;
+/** The service tiers a harness can record for its responses (ModelUsage.serviceTier). */
+export const SERVICE_TIERS = ['standard', 'priority', 'flex', 'ultrafast', 'unrecorded'] as const;
+export type ServiceTier = (typeof SERVICE_TIERS)[number];
 export interface ModelUsage {
   model: string;
   tier: (typeof USAGE_TIERS)[number];
+  /**
+   * The service tier the harness recorded for these responses (Codex: `thread_settings_applied`), which the server prices: `priority`
+   * is OpenAI's fast mode; `unrecorded`, no tier this list names was recorded for them, sent as such so what it costs is the
+   * server's rule. Absent: the reporter records no tiers (hermes-reporter, Claude Code's telemetry, an older codex-reporter).
+   */
+  serviceTier?: ServiceTier;
   tokens: UsageTokens;
 }
+
+/** A Claude model as the server prices one, in any case: an id with `claude` in it, or a bare Claude Code alias (`opus[1m]`). */
+export const isClaude = (model: string): boolean => {
+  const id = model.toLowerCase();
+  return id.includes('claude') || /^(opus|sonnet|haiku|fable|mythos|opusplan)(\[[^\]]*\])?$/.test(id);
+};
+
+/** The prompt tokens (input, cache reads and cache writes) a request must pass to be `long`: 100,000 for Claude, else 272,000. */
+export const longLine = (model: string): number => (isClaude(model) ? 100_000 : 272_000);
 
 /** A loop's progress through its steps: how many are done, and out of how many when that is known. */
 export interface StepCount {
@@ -555,6 +574,210 @@ export function backgroundSummary(wait: BackgroundWait): string {
 export const idleOnBackground = <T extends Record<'status', string> & Pick<SessionReport, 'background'> & { waitReason: string | null }>(s: T): s is T & { background: BackgroundWait } =>
   s.status === 'waiting' && s.waitReason === null && s.background != null;
 
+// ---- A session as the dashboard reads it: its state, whether it needs you, waits and problems ------------------------
+//
+// One implementation of each rule, pure: the dashboard re-exports them from its own modules (frontend states.ts, waiting.ts,
+// logic.ts, views/now/queue.ts and fleet.ts), and the server's phone notices and agent tools read them as the dashboard does.
+
+export type State = 'working' | 'needs-you' | 'idle' | 'stuck' | 'failed' | 'done';
+
+/** One word per state, in the state bar's order. */
+export const STATE_WORD: Readonly<Record<State, string>> = {
+  'needs-you': 'Needs you',
+  working: 'Working',
+  idle: 'Idle',
+  stuck: 'Stuck',
+  failed: 'Failed',
+  done: 'Done',
+};
+
+type StateInput = Pick<SessionView, 'status' | 'waitReason' | 'background' | 'asks' | 'errored' | 'stuck' | 'hostSurface' | 'respond'>;
+
+/**
+ * A live (not done) session holding an ask that is not closed. It wants its owner whatever its status: a Codex async question
+ * arrives while the turn keeps running (as Codex's TUI shows a question while "Working").
+ */
+export const liveOpenAsk = (s: Pick<SessionView, 'status' | 'asks'>): boolean => s.status !== 'done' && s.asks.some((a) => a.state !== 'closed');
+
+/**
+ * The ask a session's line and its answer button are about: the newest open one, the main loop's before an agent's. The
+ * opencode-reporter's wait note names the request this picks among its own, so the note and the panel agree.
+ */
+export function openAsk<A extends Pick<AskSummary, 'agentId' | 'openedAt' | 'state'>>({ asks }: { readonly asks: readonly A[] }): A | null {
+  let main: A | null = null;
+  let any: A | null = null;
+  for (const a of asks) {
+    if (a.state === 'closed') continue;
+    if (!any || a.openedAt > any.openedAt) any = a;
+    if (a.agentId === null && (!main || a.openedAt > main.openedAt)) main = a;
+  }
+  return main ?? any;
+}
+
+/** A run nobody can answer by its surface: `claude -p` and the SDK (`headless`), `codex exec` (`codex_exec`). */
+export function isHeadlessSurface(surface: string | null): boolean {
+  const value = surface?.trim() ?? '';
+  return value === 'headless' || value === 'codex_exec';
+}
+
+/**
+ * A run nobody can answer or attach to: `claude -p` and the SDK, `codex exec`. Its surface says so (isHeadlessSurface:
+ * `headless`, `codex_exec`), or its respond limits do (`not-interactive`), which is how a reporter with no surface or an older
+ * one says it (codex-reporter 0.2.0 sends Codex's `source`, `exec` for `codex exec`). Only a `claude --bg` job (`background`)
+ * is never headless by its limits: when nobody is attached to it, it counts as detached.
+ */
+export function isHeadless(s: Pick<SessionView, 'hostSurface' | 'respond'>): boolean {
+  const surface = s.hostSurface?.trim() ?? '';
+  return isHeadlessSurface(surface) || (surface !== 'background' && s.respond?.limits.includes('not-interactive') === true);
+}
+
+/**
+ * The session wants its owner: a question, a permission or a plan, or an open ask. An idle turn does not, nor a headless
+ * run (isHeadless), which nobody can answer.
+ */
+export function needsYou(s: Pick<SessionView, 'status' | 'waitReason' | 'background' | 'asks' | 'hostSurface' | 'respond'>): boolean {
+  if (isHeadless(s)) return false;
+  return liveOpenAsk(s) || (s.status === 'waiting' && s.waitReason !== 'idle' && !idleOnBackground(s));
+}
+
+/** The state shown. Needing the owner comes before failing, so every count of "needs you" is one rule (needsYou). */
+export function stateOf(s: StateInput): State {
+  if (s.status === 'done') return 'done';
+  if (needsYou(s)) return 'needs-you';
+  if (s.errored) return 'failed';
+  if (s.stuck) return 'stuck';
+  return s.status === 'waiting' && s.waitReason === 'idle' ? 'idle' : 'working';
+}
+
+/** How many sessions are live: every state but done (stateOf). */
+export const liveCount = (sessions: readonly Pick<SessionView, 'status'>[]): number => sessions.filter((s) => s.status !== 'done').length;
+
+/** The characters of a project a notice keeps, from its end. */
+const NOTICE_PROJECT_CHARS = 120;
+
+/**
+ * Where a session is, as a notice's second line says it, in the page and pushed to a device alike: its project and its machine
+ * joined by " · ", an empty one left out (frontend ui/Dots.tsx dotsText). A project over 120 characters keeps its last 120 with
+ * "…" in front, so a pushed notice stays far inside the 4,096 bytes a push service must accept (RFC 8030 §7.2).
+ */
+export function noticeWhere(s: Pick<SessionView, 'project' | 'machine'>): string {
+  const chars = Array.from(s.project);
+  const project = chars.length > NOTICE_PROJECT_CHARS ? `…${chars.slice(-NOTICE_PROJECT_CHARS).join('')}` : s.project;
+  return [project, s.machine.name].filter((part) => part !== '').join(' · ');
+}
+
+/**
+ * The one order sessions wait on their owner in, for the needs-you queue, its button and the answer panel's stepping: those
+ * holding an open ask first, by their oldest open ask, then those that wait with none, longest first. An idle session waits
+ * on no one and comes last.
+ */
+export function byWait(a: SessionView, b: SessionView): number {
+  const key = (s: SessionView): [number, number] => {
+    const asked = s.asks.reduce((t, x) => (x.state === 'closed' ? t : Math.min(t, x.openedAt)), Infinity);
+    if (asked < Infinity) return [0, asked];
+    return [s.waitReason === 'idle' ? 2 : 1, s.lastActivityAt ?? s.lastSeenAt];
+  };
+  const [ra, ta] = key(a);
+  const [rb, tb] = key(b);
+  return ra - rb || ta - tb || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
+/** The Fleet's filters, by their labels: All, then each state in the state bar's order. */
+export const STATUS_FILTERS = { all: 'All', ...STATE_WORD } as const;
+export type StatusFilter = keyof typeof STATUS_FILTERS;
+
+/**
+ * Background sessions, set aside unless shown, still live and counted: a headless run (isHeadless), and a session nobody has been
+ * attached to past its `hideAt` (detached), a background job (`claude --bg`) included, by that rule alone: one its owner
+ * attaches to stays on the wall. One that never said is shown.
+ */
+export function splitDetached(list: readonly SessionView[], now: number, show: boolean): Record<'shown' | 'hidden', SessionView[]> {
+  const shown: SessionView[] = [];
+  const hidden: SessionView[] = [];
+  for (const s of list) {
+    const setAside = s.attached === false && s.hideAt !== null && now >= s.hideAt;
+    (isHeadless(s) || setAside ? hidden : shown).push(s);
+  }
+  return { shown: show ? [...list] : shown, hidden };
+}
+
+/**
+ * The state bar's counts: the sessions by state and the live ones in all (an ended one, shown until it leaves, is not), background
+ * ones set aside unless shown, as the Fleet would show them.
+ */
+export function stateCounts(list: readonly SessionView[], now: number, background: boolean): Record<StatusFilter, number> {
+  const pool = splitDetached(list, now, background).shown;
+  const counts = Object.fromEntries(Object.keys(STATUS_FILTERS).map((k) => [k, 0])) as Record<StatusFilter, number>;
+  for (const s of pool) counts[stateOf(s)] += 1;
+  counts.all = liveCount(pool);
+  return counts;
+}
+
+/** An agent's name in rows: its task, else the name its harness gave it, else its type. */
+export const agentLabel = (a: Pick<AgentView, 'description' | 'name' | 'type'>): string => a.description.trim() || a.name?.trim() || a.type;
+
+/** The name of one of a session's agents in rows (agentLabel), "agent" when the session does not list it; null for the main loop. */
+export function agentNameOf(s: Pick<SessionView, 'agents'>, agentId: string | null | undefined): string | null {
+  if (!agentId) return null;
+  const a = s.agents.find((x) => x.id === agentId);
+  return a ? agentLabel(a) : 'agent';
+}
+
+/** The loop that asks or acts: the session's name for its main loop, "session › agent" for one of its agents. */
+export function loopName(s: Pick<SessionView, 'name' | 'agents'>, agentId: string | null | undefined): string {
+  const agent = agentNameOf(s, agentId);
+  return agent === null ? s.name : `${s.name} › ${agent}`;
+}
+
+/**
+ * One problem: a session failed or stuck, an agent stuck (the server derives it for a session or an agent, and both alert), or a
+ * file two loops edited. Auto-compacts are never one: a long session compacts as it runs. A failed agent is not one: it has
+ * ended, and its square and its own detail say it.
+ */
+export type Problem =
+  | { key: string; type: 'session'; s: SessionView }
+  | { key: string; type: 'agent'; s: SessionView; a: AgentView }
+  | { key: string; type: 'collision'; s: SessionView; c: CollisionView };
+
+/** A session's problem rank: failed, then stuck; null for none. */
+function rank(s: SessionView): number | null {
+  const state = stateOf(s);
+  if (state === 'failed') return 0;
+  return state === 'stuck' ? 1 : null;
+}
+
+/**
+ * Failed sessions, then stuck sessions and stuck agents ("session › agent"), each by name; then shared files, one per file
+ * and pair.
+ */
+export function problemItems(sessions: readonly SessionView[]): Problem[] {
+  const troubled: { p: Problem; r: number; name: string }[] = [];
+  for (const s of sessions) {
+    const r = rank(s);
+    if (r !== null) troubled.push({ p: { key: `s:${s.id}`, type: 'session', s }, r, name: s.name });
+    for (const a of s.agents) if (a.stuck) troubled.push({ p: { key: `a:${s.id}:${a.id}`, type: 'agent', s, a }, r: 1, name: loopName(s, a.id) });
+  }
+  troubled.sort((x, y) => x.r - y.r || x.name.localeCompare(y.name));
+  const files = new Map<string, Problem>();
+  for (const s of sessions) {
+    for (const c of s.collisions) {
+      const key = `c:${c.path}\u0000${[s.id, c.sessionId].sort().join('\u0000')}`;
+      if (!files.has(key)) files.set(key, { key, type: 'collision', s, c });
+    }
+  }
+  return [...troubled.map((t) => t.p), ...files.values()];
+}
+
+/**
+ * A machine's estimated spend today, as Now shows it on the machine (Kpis.costTodayByMachine): 0 when it spent nothing today,
+ * null when its spend is on a model with no price, and null while the fleet's figures are not known.
+ */
+export function machineCostToday(kpis: Pick<Kpis, 'costTodayByMachine'> | null, machineId: string): number | null {
+  if (!kpis) return null;
+  const spend = kpis.costTodayByMachine.find((m) => m.machineId === machineId);
+  return spend === undefined ? 0 : spend.unpriced ? null : spend.costUsd;
+}
+
 // ---- Responding -------------------------------------------------------------
 
 /** The reporter's `respond` option: how far the session takes answers from the dashboard, from none to every kind. */
@@ -632,7 +855,8 @@ export type QuestionAnswer = { options: number[] } | { text: string } | null;
  * after it when the request has one. Codex command, file-change and permissions approvals are `permission` asks and
  * `requestUserInput` is a `question` ask. A Codex request holding an `isSecret` question is never announced as an
  * ask: the reporter reports the session as `waitReason: 'input'` with a `waitNote` saying to answer in its terminal.
- * The UI reads `allowsReply`, `allowsText` and `tool.denyReason`; it never infers them from the provider.
+ * The UI reads `allowsReply`, `allowsText`, `tool.denyReason`, `tool.denyStopsTurn` and `tool.denyWholeStep`; it never infers them
+ * from the provider.
  */
 export interface Ask {
   id: string;
@@ -648,9 +872,11 @@ export interface Ask {
   /**
    * The tool and its arguments (Codex: `Shell` with command, cwd and reason; `Edit` with `changes`, each path with its operation,
    * and the redacted `patch`). `cut` when anything was cut off, redacted or is missing, and then only Deny is offered. `denyReason` says whether a Deny can carry a reason: Claude Code, yes;
-   * Codex `decline`, no, so the reason box is hidden.
+   * Codex `decline`, no, so the reason box is hidden. Two flags say what a Deny does beyond refusing this call, each false when
+   * absent (an older server drops them): `denyStopsTurn`, a Deny without a reason ends the session's turn, and with one the agent
+   * is told why and goes on; `denyWholeStep`, a Deny also denies every other request the same model step is waiting on.
    */
-  tool?: { name: string; input: Record<string, unknown>; cut: boolean; denyReason: boolean };
+  tool?: { name: string; input: Record<string, unknown>; cut: boolean; denyReason: boolean; denyStopsTurn?: boolean; denyWholeStep?: boolean };
 }
 
 /** How much responding carries: list lengths, characters per text, and how long an answer request is held. */
@@ -715,7 +941,10 @@ export type AskCloseOutcome = (typeof ASK_CLOSE_OUTCOMES)[number];
 export interface AskClose {
   outcome: AskCloseOutcome;
   at: number;
-  /** What the terminal answered, in short: question answers joined by "; ", `No, keep planning`, `allowed` or `denied`. */
+  /**
+   * What the terminal answered, in short: question answers joined by "; ", `No, keep planning`, `allowed` or `denied`. With
+   * outcome `closed`, `denied` means the harness denied it with another request the dashboard denied.
+   */
   answer?: string | null;
   /** A plan approved in the terminal (which mode is not known). */
   planApproved?: boolean;
@@ -1079,6 +1308,22 @@ export interface RespondMe {
   admin: boolean;
 }
 
+/** The body of GET /api/fleet/respond/push, open to anyone: the server's VAPID public key, which a browser subscribes with. */
+export interface PushKeyReply {
+  publicKey: string;
+}
+
+/**
+ * The body of POST /api/fleet/respond/push (a live sign-in; DELETE takes `{ endpoint }`): the browser's
+ * `PushSubscription.toJSON()`, any other member ignored. The endpoint is an `https:` URL of at most 2,048 characters and each key
+ * a base64url string of 1 to 200 characters; the latest sign-in to send an endpoint owns it. An endpoint is never logged: it is
+ * a capability.
+ */
+export interface PushSubscriptionBody {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+}
+
 // ---- The record, feedback, issues and claims as the browser reads them -------------------------
 
 /** A session's record in figures: its turns, model requests, tool calls and failed tool calls, and the newest stored row's `seq`, which moves whenever a row is stored. */
@@ -1096,7 +1341,7 @@ export interface RecordCounts {
  * Why a session ended, in the fewest words: what History's End reason column shows for a stored reason, and what its `end:` word
  * is matched against beside the stored reason itself. A reason not listed shows as it is stored.
  */
-export const END_WORDS: Readonly<Record<string, string>> = { clear: 'Cleared', resume: 'Switched', logout: 'Logged out', prompt_input_exit: 'Exited', other: 'Ended', 'heartbeat lost': 'Went offline' };
+export const END_WORDS: Readonly<Record<string, string>> = { clear: 'Cleared', resume: 'Switched', logout: 'Logged out', prompt_input_exit: 'Exited', quit: 'Exited', new: 'New session', fork: 'Forked', other: 'Ended', 'heartbeat lost': 'Went offline' };
 
 /** A stored row: a TraceRow without its text, the order it was stored in, and whether any text is kept for it. */
 export interface RowView extends Omit<TraceRow, 'text'> {
@@ -1316,6 +1561,11 @@ export interface PriceRowView {
   long?: { when: string; prices: ModelPriceSet };
   /** The row's prices for a fast-mode request, when it has them, and when they apply ("in fast mode"). */
   fast?: { when: string; prices: ModelPriceSet };
+  /**
+   * The row's prices for each service tier it has them for (ModelUsage.serviceTier), each tier's long set after it, and when
+   * they apply ("in fast mode", "in fast mode, over 272K input tokens", "in flex mode", …); absent when it has none.
+   */
+  tiers?: { when: string; prices: ModelPriceSet }[];
 }
 
 /** GET /api/fleet/settings (a browser read), and the reply to PUT /api/fleet/admin/settings. */
@@ -1648,15 +1898,16 @@ function tokenCounts(v: unknown, at: string): TokenCounts {
 /** A loop's own `tokens`, still checked when sent; absent stays absent. */
 const tokensIfSent = (v: unknown, at: string): { tokens?: TokenCounts } => (absent(v) ? {} : { tokens: tokenCounts(v, at) });
 
-/** Absent stays absent; a missing `cacheWrite1h` is 0 (no split known). */
+/** Absent stays absent; a missing `cacheWrite1h` is 0 (no split known); a row's `serviceTier` is kept only when sent. */
 function usageByModel(v: unknown, at: string): { usageByModel?: ModelUsage[] } {
   if (absent(v)) return {};
   const rows = list(v, at, LIMITS.usageModels).map((row, i): ModelUsage => {
-    const [, f] = fieldsOf(row, `${at}[${String(i)}]`);
+    const [o, f] = fieldsOf(row, `${at}[${String(i)}]`);
     const [tokens, t] = f('tokens', fieldsOf);
     return {
       model: f('model', line, LIMITS.short),
       tier: f('tier', pick, USAGE_TIERS),
+      ...(absent(o.serviceTier) ? {} : { serviceTier: f('serviceTier', pick, SERVICE_TIERS) }),
       tokens: { ...f('tokens', tokenCounts), cacheWrite1h: absent(tokens.cacheWrite1h) ? 0 : t('cacheWrite1h', count) },
     };
   });
@@ -1927,12 +2178,14 @@ function askOf(v: unknown, at: string, provider: ProviderName): Ask {
     const [, g] = f('plan', fieldsOf);
     ask.plan = { text: g('text', text, withMarker(RESPOND_LIMITS.plan)), filePath: g('filePath', lineOrNull, LIMITS.path) };
   } else {
-    const [, g] = f('tool', fieldsOf);
+    const [o, g] = f('tool', fieldsOf);
     const input = g('input', record);
     if (JSON.stringify(input).length > withMarker(RESPOND_LIMITS.toolInput)) {
       throw new Invalid(`${at}.tool.input`, `at most ${String(RESPOND_LIMITS.toolInput)} characters of input allowed`);
     }
     ask.tool = { name: g('name', line, LIMITS.short), input, cut: g('cut', flag), denyReason: g('denyReason', flag) };
+    if (!absent(o.denyStopsTurn)) ask.tool.denyStopsTurn = g('denyStopsTurn', flag);
+    if (!absent(o.denyWholeStep)) ask.tool.denyWholeStep = g('denyWholeStep', flag);
   }
   return ask;
 }
