@@ -4,11 +4,13 @@
 // adminRoutes.ts). Every refusal is JSON of one shape, `{ ok: false, error, path }`.
 import express, { Router, type ErrorRequestHandler, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import rateLimit from 'express-rate-limit';
-import type { Fleet } from './fleet.js';
+import { setNewest, type Fleet } from './fleet.js';
 import { checkReporter, serverBuild, serverVersion, supportFor } from './compat.js';
-import { GROUP_KEYS, HISTORY_IDS, LIMITS, MACHINE_HEADER, MACHINE_ID, MAIN_LOOP, TOKEN_HEADER, validateReport, VIEW_GATED, type GroupKey, type RefusalView, type Report, type ReportReply, type SettingsBody } from './protocol.js';
+import { GROUP_KEYS, HISTORY_IDS, LIMITS, MACHINE_HEADER, MACHINE_ID, MAIN_LOOP, sessionKey, TOKEN_HEADER, validateReport, VIEW_GATED, type GroupKey, type RefusalView, type Report, type ReportReply, type SettingsBody } from './protocol.js';
 import { FILTER_WORDS, type HistoryFilter } from './history.js';
 import { apiRequestsOf } from './telemetry.js';
+import { MAX_TRACES, protobuf, replyOf, resourceSpansOf, sessionsOf, statusOf, type Codec, type TraceState } from './otel.js';
+import { rowView } from './db.js';
 import { everyOf, type ActivityReply } from './activity.js';
 import { identify, Lockout, ownerOf, sourceAddress, type Identity } from './auth.js';
 import { fromThisOrigin, mountRespondRoutes, replyFor, signIns } from './respondRoutes.js';
@@ -23,7 +25,7 @@ import { silentLogger, type Logger } from '../logger.js';
 export type ServerFacts = Pick<SettingsBody['about'], 'host' | 'port' | 'allowedHosts' | 'logLevel'>;
 
 export interface FleetRouterOptions {
-  /** The admin secret. While it is set, POST /report, POST /v1/logs, DELETE /sessions/:id and the reporters' answer routes need it. */
+  /** The admin secret. While it is set, POST /report, POST /v1/logs, POST /v1/traces, DELETE /sessions/:id and the reporters' answer routes need it. */
   token?: string | null;
   /** Where the router logs. It is never given a report body, the secret, or anything the owner typed but the name they signed in under. */
   logger?: Logger;
@@ -76,6 +78,18 @@ const routeName = (req: Request): string => req.baseUrl + ((req.route as { path?
 
 function refuse(res: Response, status: number, error: string, path: string): void {
   res.status(status).json({ ok: false, error, path });
+}
+
+/**
+ * A refusal in the request's encoding: of a protobuf body (an app's OTLP traces), a `google.rpc.Status` in protobuf, as OTLP
+ * requires of a 4xx or 5xx (opentelemetry.io/docs/specs/otlp, Failures); of any other, the JSON every route answers with.
+ */
+function refuseIn(req: Request, res: Response, status: number, error: string): void {
+  if (!req.is('application/x-protobuf')) return refuse(res, status, error, '$');
+  protobuf().then(
+    (codec) => void res.status(status).type('application/x-protobuf').send(statusOf(codec, status, error)),
+    () => refuse(res, status, error, '$'),
+  );
 }
 
 /**
@@ -256,7 +270,7 @@ export function createFleetRouter(fleet: Fleet, { token = null, logger = silentL
         return next();
       }
       onRefused(req, who.refused);
-      refuse(res, 401, `missing or wrong ${TOKEN_HEADER}`, '$');
+      refuseIn(req, res, 401, `missing or wrong ${TOKEN_HEADER}`);
     };
   const requireToken = tokenCheck();
 
@@ -330,6 +344,70 @@ export function createFleetRouter(fleet: Fleet, { token = null, logger = silentL
     telemetryRefusal(req, 200, `some api_request records (the rest were taken): ${missing}`);
     res.json({ partialSuccess: { rejectedLogRecords: String(rejected), errorMessage: `${String(rejected)} api_request records left out: ${missing}` } });
   }, parserRefusal(telemetryRefusal));
+
+  // An app's OpenTelemetry traces (otel.ts), beside Claude Code's logs: the same secret and body limit, and refusals kept with
+  // theirs. Protobuf or JSON, answered as OTLP has it, in the request's encoding: 200 with an empty response, or a partial success
+  // counting the spans left out. Each session is stored as a report is (its rows a report's worth at a time), then its requests as
+  // Claude Code's are, with the sums of the sessions it takes in, which then go. A failed ingest is a 503, which the exporter
+  // retries, safely: a row stored again changes nothing, a request counted before is skipped by its id, and sums moved before
+  // move nothing again.
+  const traces = new Map<string, TraceState>();
+  const traceRefusal = (req: Request, status: number, reason: string, log?: () => void): void =>
+    telemetryRefusal(req, status, reason, log ?? (() => logger.warn(`sitrep: refused OpenTelemetry traces from ${sourceAddress(req.ip)} (HTTP ${String(status)}): ${reason}`)));
+  const tracesBody = express.raw({ type: ['application/x-protobuf', 'application/json'], limit: TELEMETRY_BODY_LIMIT });
+  router.post('/v1/traces', tokenCheck((req, reason) => traceRefusal(req, 401, reason)), tracesBody, (req: Request, res: Response, next: NextFunction) => {
+    const turnAway = (status: number, reason: string): void => {
+      traceRefusal(req, status, reason);
+      refuseIn(req, res, status, reason);
+    };
+    const binary = Boolean(req.is('application/x-protobuf'));
+    if (!binary && !req.is('application/json')) return turnAway(415, 'expected OTLP/HTTP protobuf or JSON');
+    const store = (codec: Codec | null): void => {
+      let spans: unknown[];
+      try {
+        spans = resourceSpansOf(Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0), codec);
+      } catch {
+        return turnAway(400, `malformed OTLP/HTTP ${binary ? 'protobuf' : 'JSON'}`);
+      }
+      const { sessions, rejected } = sessionsOf(spans, {
+        now: fleet.now(), address: sourceAddress(req.ip), traces, stored: (key) => fleet.db.getSession(key), rows: (key) => fleet.db.rows(key, {}, -1).map(rowView),
+        known: (key, id) => fleet.db.hasRow(key, id), quietMs: fleet.settings.lifecycle.removeAfterMs, record: fleet.settings.trace,
+      });
+      const owner = ownerOf(identityOf(res));
+      let refused = 0;
+      try {
+        for (const { report, requests, spans: held, traces: own, absorbed } of sessions) {
+          const rows = report.rows ?? [];
+          const parts = Array.from({ length: Math.max(1, Math.ceil(rows.length / LIMITS.rows)) }, (_, i) => validateReport({ ...report, rows: rows.slice(i * LIMITS.rows, (i + 1) * LIMITS.rows) }));
+          const bad = parts.flatMap((p) => (p.ok ? [] : [p]))[0];
+          if (bad) {
+            logger.warn(`sitrep: rejected OpenTelemetry session at ${bad.path}: ${bad.error}`);
+            refused += held;
+            continue;
+          }
+          const checked = parts.flatMap((p) => (p.ok ? [p.report] : []));
+          for (const part of checked) fleet.ingest(part, owner);
+          const sessionId = checked[0]!.session.id;
+          const into = sessionKey(sessionId, report.machine.id);
+          fleet.ingestRequests(report.machine.id, requests.map((r) => ({ ...r, sessionId })), report.provider, absorbed.map((from) => [from, into] as const));
+          // The sessions its traces were before a span named it: their rows and sums are its now.
+          for (const from of absorbed) fleet.deleteSession(from);
+          for (const [trace, state] of own) setNewest(traces, trace, state, MAX_TRACES);
+        }
+      } catch (err) {
+        const message = (err as Error).message;
+        traceRefusal(req, 503, `ingest failed: ${message}`, () => logger.error(`sitrep: OpenTelemetry traces ingest failed from ${sourceAddress(req.ip)}: ${message}`));
+        return refuseIn(req, res, 503, 'ingest failed');
+      }
+      const why = [...(rejected > 0 ? ['GenAI spans with no trace or span id'] : []), ...(refused > 0 ? ['spans of a session the server could not read'] : [])].join('; ');
+      // The rest were taken, but these spans are lost: Machines shows them like any refusal.
+      if (why !== '') traceRefusal(req, 200, `some spans (the rest were taken): ${why}`);
+      const reply = replyOf(codec, rejected + refused, why);
+      if (Buffer.isBuffer(reply)) res.type('application/x-protobuf').send(reply);
+      else res.json(reply);
+    };
+    (binary ? protobuf() : Promise.resolve(null)).then(store).catch(next);
+  }, parserRefusal(traceRefusal));
 
   router.get('/state', viewGate, (_req, res) => void res.json(fleet.state()));
 
@@ -494,7 +572,7 @@ export function createFleetRouter(fleet: Fleet, { token = null, logger = silentL
     if (err.type !== 'entity.too.large' && err.type !== 'entity.parse.failed') {
       logger.error(`sitrep: request failed (${String(status)}): ${err.type ?? err.message ?? 'error'} on ${req.method} ${routeName(req)}`);
     }
-    refuse(res, status, error, '$');
+    refuseIn(req, res, status, error);
   };
   router.use(lastResort);
 

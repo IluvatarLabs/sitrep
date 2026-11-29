@@ -901,6 +901,11 @@ export class FleetDb {
     this.run(`UPDATE sessions SET ${plus('rec_turns')}, ${plus('rec_requests')}, ${plus('rec_tools')}, ${plus('rec_known')}, ${plus('rec_failed')}, rec_seq = ? WHERE id = ?`, add.turns, add.requests, add.tools, add.known, add.failed, seq, sessionId);
   }
 
+  /** Whether a session holds a row of this id. */
+  hasRow(sessionId: string, id: string): boolean {
+    return this.one('SELECT 1 AS x FROM trace_rows WHERE session_id = ? AND id = ?', sessionId, id) !== undefined;
+  }
+
   /** A session's rows by `seq`, oldest first: those after `after`, else the `limit` before `before` (the newest when it is absent). */
   rows(sessionId: string, { after, before }: { after?: number; before?: number }, limit: number): StoredRow[] {
     if (after !== undefined) return this.all('SELECT * FROM trace_rows WHERE session_id = ? AND seq > ? ORDER BY seq LIMIT ?', sessionId, after, limit);
@@ -1060,6 +1065,22 @@ export class FleetDb {
     const row = { session_id: sessionId, agent_id: agentId, model, tier, input: t.input, output: t.output, cache_read: t.cacheRead, cache_write: t.cacheWrite, cache_write_1h: t.cacheWrite1h, last_at: at };
     const add = Object.fromEntries(['input', 'output', 'cache_read', 'cache_write', 'cache_write_1h'].map((c) => [c, `api_usage.${c} + excluded.${c}`]));
     this.write('api_usage', row, ['session_id', 'agent_id', 'model', 'tier'], add);
+  }
+
+  /**
+   * Moves a session's request sums, the spend its samples booked and its feedback to another, leaving it none, so a move made
+   * again moves nothing; the spend moved, or null when it had no sums. Its only use is an app's trace that a later span names into
+   * its conversation (otel.ts), whose session has no agents: the sums go to the main loop's.
+   */
+  moveUsage(from: string, to: string, at: number): number | null {
+    this.run('UPDATE feedback SET session_id = ? WHERE session_id = ?', to, from);
+    const sums = this.requestUsage(from);
+    if (sums === null) return null;
+    for (const u of sums) this.addRequestUsage(to, '', u, at);
+    const spent = this.one<{ usd: number | null }>('SELECT SUM(spend_usd) AS usd FROM samples WHERE session_id = ?', from)?.usd ?? 0;
+    this.run('DELETE FROM api_usage WHERE session_id = ?', from);
+    this.run('UPDATE samples SET spend_usd = 0 WHERE session_id = ?', from);
+    return spent;
   }
 
   /** A session's usage per model and tier summed from its requests, its agents' included, or one agent's alone; null with none. */

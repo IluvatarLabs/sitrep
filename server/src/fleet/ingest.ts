@@ -386,22 +386,32 @@ export function ingestReport(f: FleetDb, report: Report, serverTime: number, own
  * mark and no first figure. A session not reported yet keeps its sums until its first report reads them. Each stored session the
  * batch touched then takes its usage, and its agents theirs, from the sums, and this second's sample with what the batch booked for
  * it; a report in the same second writes the same sample again with the same figures (storeSample), so nothing counts twice.
- * Returns the sessions touched.
+ * Returns the sessions touched. An app's OpenTelemetry traces (otel.ts) come here too, booked under its own harness, `provider`,
+ * with `moved`, each stored session (the server's keys) whose sums and spend go to another: counted once already, they are
+ * booked to no day again.
  */
-export function ingestRequests(f: FleetDb, machineId: string, requests: readonly ApiRequest[], serverTime: number, pricing?: Pricing): string[] {
+export function ingestRequests(f: FleetDb, machineId: string, requests: readonly ApiRequest[], serverTime: number, pricing?: Pricing, provider = TELEMETRY_PROVIDER, moved: readonly (readonly [from: string, to: string])[] = []): string[] {
   return f.tx(() => {
     const touched = new Map<string, { spent: number; agents: Set<string> }>();
+    const touch = (sid: string, usd: number) => {
+      const session = touched.get(sid) ?? { spent: 0, agents: new Set<string>() };
+      session.spent += usd;
+      touched.set(sid, session);
+      return session;
+    };
     for (const r of requests) {
       if (!f.addRequest(r.requestId, serverTime)) continue;
       const sid = sessionKey(r.sessionId, machineId);
       f.addRequestUsage(sid, r.agentId ?? '', r.usage, serverTime);
       // An unpriced model's spend is unknown, never $0 (addSpend); a request that cost nothing adds no row.
       const usd = pricing ? pricing.costOf([r.usage]) : null;
-      if (usd !== 0) f.addSpend({ day: localDay(r.t), machine_id: machineId, provider: TELEMETRY_PROVIDER, model: r.usage.model, usd });
-      const session = touched.get(sid) ?? { spent: 0, agents: new Set<string>() };
-      session.spent += usd ?? 0;
+      if (usd !== 0) f.addSpend({ day: localDay(r.t), machine_id: machineId, provider, model: r.usage.model, usd });
+      const session = touch(sid, usd ?? 0);
       if (r.agentId !== null) session.agents.add(r.agentId);
-      touched.set(sid, session);
+    }
+    for (const [from, to] of moved) {
+      const usd = f.moveUsage(from, to, serverTime);
+      if (usd !== null) touch(to, usd);
     }
     for (const [sid, { spent, agents }] of touched) {
       for (const agentId of agents) f.setUsage(sid, agentId, f.requestUsage(sid, agentId)!);

@@ -12,6 +12,7 @@ Contents:
 - [WSL](#wsl)
 - [In a Claude Code session](#in-a-claude-code-session)
 - [Agent tools](#agent-tools)
+- [OpenTelemetry traces](#opentelemetry-traces)
 - [The record](#the-record)
 - [Ports](#ports)
 - [Settings](#settings)
@@ -34,6 +35,7 @@ Contents:
 | Every machine with Codex | The Codex plugin `sitrep-codex` (hooks that write a local spool) and the `codex-reporter` process (reads the spool, the session files and the Codex daemon; sends the reports) | Codex, from this repository's plugin marketplace; a user service |
 | Every machine with OpenCode | The `opencode-reporter` process: finds OpenCode's background service (never starts it), follows its events, sends the reports and passes on answers to its permissions and questions | A user service |
 | Every machine with Pi | The Pi extension `pi-reporter`, inside each `pi` process: reports its session and never answers ([Pi](#pi)) | Pi, from one file the install puts in Pi's extensions folder |
+| Any machine with an app that uses OpenTelemetry | Nothing of SITREP's: the app's own OpenTelemetry exporter sends its traces to the server ([OpenTelemetry traces](#opentelemetry-traces)) | The app |
 
 Reporters push to one URL, so moving the server is a change of URL in each reporter. While the server cannot be
 reached, a reporter keeps each session's latest state, up to 500 events and up to 500 of the record's rows (the oldest
@@ -109,7 +111,7 @@ Linux) and harnesses (Claude Code, Codex, OpenCode, Pi) you pick, each with Copy
    already open, quitting each and resuming it (`claude --resume`) so it sends its usage; for Pi sessions already open,
    `/reload` in each; and with Codex, its [agent tools](#agent-tools).
 
-"Waiting for the first report…" turns into "✓ <name> reported" when the new machine reports.
+"Waiting for the first report…" turns into "✓ `<name>` reported" when the new machine reports.
 
 The script is the same file as `https://raw.githubusercontent.com/IluvatarLabs/sitrep/main/scripts/get.sh`, and
 either one installs the latest `main` from the public repository. Name only the harnesses the machine has. The
@@ -324,6 +326,91 @@ configuration. Add a machine gives the registration when Codex is picked, in one
 **A large fleet:** past about 30 to 40 live sessions, a whole `fleet_status` is longer than Codex keeps of a tool's
 result, and Codex cuts its middle; past about 60, Claude Code saves it to a file and gives the agent its path. The
 summaries come first in the result, and `machine` and `state` narrow it.
+
+## OpenTelemetry traces
+
+Any app instrumented with OpenTelemetry can send its traces to the server, and its model calls and tool calls show up
+as sessions beside your coding agents'. Nothing of SITREP's is installed with the app: its own OpenTelemetry exporter
+does the sending.
+
+**Point an app at SITREP** with the standard exporter variables. SITREP takes OTLP over HTTP (protobuf or JSON, not
+gRPC), and traces only:
+
+```sh
+export OTEL_SERVICE_NAME=support-bot                                  # shown as the session's harness
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://192.0.2.10:7487/api/fleet   # the exporter adds /v1/traces
+export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+export OTEL_EXPORTER_OTLP_HEADERS="X-Sitrep-Token=<the admin secret>"
+export OTEL_METRICS_EXPORTER=none OTEL_LOGS_EXPORTER=none
+```
+
+To keep the app's metrics and logs going elsewhere, drop the last line and use the traces' own variables in place of
+`OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS`: `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` set to the whole URL,
+`http://192.0.2.10:7487/api/fleet/v1/traces`, and `OTEL_EXPORTER_OTLP_TRACES_HEADERS` to the secret, so it goes to SITREP
+alone.
+
+- **Python:** `pip install opentelemetry-sdk opentelemetry-exporter-otlp-proto-http`, then set up the exporter, and an
+  instrumentation for your model client such as `opentelemetry-instrumentation-openai-v2`. Python's SDK sends no host
+  name unless asked, so also set `OTEL_EXPERIMENTAL_RESOURCE_DETECTORS=host`. If you start the app with
+  `opentelemetry-instrument`, the variables above matter: it otherwise uses gRPC and sends metrics and logs too.
+
+  ```python
+  from opentelemetry import trace
+  from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+  from opentelemetry.sdk.trace import TracerProvider
+  from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+  provider = TracerProvider()
+  provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
+  trace.set_tracer_provider(provider)
+  ```
+
+- **Node:** `npm install @opentelemetry/sdk-node`, then start it before the rest of the app. It reads the variables
+  above and sends protobuf.
+
+  ```js
+  import { NodeSDK } from '@opentelemetry/sdk-node';
+  new NodeSDK().start();
+  ```
+
+**What shows up.** SITREP reads the spans the OpenTelemetry GenAI semantic conventions define, the `gen_ai.*`
+attributes that GenAI instrumentations write:
+
+- **A session is a conversation:** the traces with a span that carries the same `gen_ai.conversation.id` (else
+  `session.id`, or the Vercel AI SDK's `ai.telemetry.metadata.sessionId`). Any span of a trace can name it: until one
+  does, the trace shows as a session of its own, and it moves into its conversation when one does. A trace that names
+  none stays a session of its own.
+- **Its harness** is the service name of the app that made its GenAI spans; its **machine** is the host name that app
+  reports, else the address its traces came from. In a trace that crosses services, the other services' spans count only
+  for their GenAI spans.
+- **Each trace is a turn,** ended by the app's own root span. Each model call (`chat`, `text_completion`,
+  `generate_content`, `embeddings`) is a model request with its model and tokens, priced like any harness's; cached
+  input is priced at the cache rate. Each `execute_tool` span, or a span that names a tool (as Pydantic AI's do), is a
+  tool call, failed when the span ended in an error, and failed calls make Issues as any harness's do. A session's name
+  is its agent's (`gen_ai.agent.name`), else the service name.
+- **It reads Working while a turn is open and Idle between turns,** and 75 seconds after its last export moves to
+  History as "Went offline". It is shown, never answered: answer in the app.
+- Turns, History, Group by, Compare, search, Export, Issues and feedback treat these sessions as any other.
+
+**Limits.**
+
+- **No text is kept:** prompts, completions and tool input and output are dropped, whatever the app records, and so is
+  the text of an error. Only the figures above are kept.
+- **Only `gen_ai.*` spans count.** An instrumentation that uses other names (OpenInference's `llm.*`, for one) shows
+  nothing; the rest of a trace (HTTP calls, database queries) is taken and ignored, and a trace with no GenAI span is
+  not a session.
+- **A failed model call** shows as a model request without its tokens; only failed tool calls make Issues.
+- **With [the record](#the-record) off,** failed calls never mark these sessions Failed: without its rows, the server
+  cannot tell a call sent again from a new one.
+- **A host that runs a reporter as well shows twice on Machines,** under the same name: once for the reporter, once for
+  the app's traces.
+- **Don't name the service `claude` or `codex`:** the session is then taken for that harness's, and Machines lists that
+  harness's reporter on the app's host.
+- **Not shown:** the context window's fill (Tokens and Output/s read "—"), plan windows, and an agent's own agents,
+  whose calls count in the session. A cache write is priced at the 5-minute rate.
+- **The admin secret is in the app's environment,** which its child processes inherit, and crosses the LAN in clear,
+  like every report ([Security](#security-one-owner-one-secret)). Refused exports are listed on Machines with the
+  reporters' refusals.
 
 ## The record
 

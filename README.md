@@ -1,27 +1,22 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
-    <img src="docs/logo-light.svg" alt="" width="96" height="96">
-  </picture>
-</p>
+<div align="center">
 
-<h1 align="center">SITREP</h1>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+  <img src="docs/logo-light.svg" alt="" width="96" height="96">
+</picture>
 
-<p align="center"><b>See, answer and trace your coding agents' sessions, on every machine, in one live view.</b></p>
+# SITREP
 
-<p align="center">
-  <a href="#try-it-in-two-minutes">Try it</a> ·
-  <a href="#install">Install</a> ·
-  <a href="docs/TUTORIAL.md">Tour</a> ·
-  <a href="docs/HOW-IT-WORKS.md">How it works</a> ·
-  <a href="docs/OPERATIONS.md">Operations</a>
-</p>
+**See, answer and trace your coding agents' sessions, on every machine, in one live view.**
 
-<p align="center">
-  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>
-  <img alt="Node 24" src="https://img.shields.io/badge/node-24-339933?logo=nodedotjs&logoColor=white">
-  <img alt="macOS and Linux" src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey">
-</p>
+[Try it](#try-it-in-two-minutes) · [Install](#install) · [Guide](docs/TUTORIAL.md) · [How it works](docs/HOW-IT-WORKS.md) ·
+[Operations](docs/OPERATIONS.md) · [Docs site](https://iluvatarlabs.github.io/sitrep/)
+
+[![MIT license](https://img.shields.io/badge/license-MIT-blue)](https://github.com/IluvatarLabs/sitrep/blob/main/LICENSE)
+![Node 24](https://img.shields.io/badge/node-24-339933?logo=nodedotjs&logoColor=white)
+![macOS and Linux](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey)
+
+</div>
 
 > *“Who will guard the guards themselves?”*
 >
@@ -57,7 +52,7 @@ npx tsx scripts/sim.ts --sessions 8 --codex 0.4 --machines 3 --chaos
 
 This trial server has no admin secret, so there is nothing to sign in to: everything can be read, and what needs a
 sign-in (answering, feedback, claims, closing an issue, the export) is not offered.
-[Start it](docs/TUTORIAL.md#start-it) says how to give it one.
+[The guide](docs/TUTORIAL.md#try-it-in-two-minutes) says how to give it one.
 
 ## Install
 
@@ -108,7 +103,7 @@ them, after the same plan and `y` ([Uninstall](docs/OPERATIONS.md#uninstall)). Y
 ## What it does
 
 - **One board for every machine:** cards, a list or a graph, grouped by machine or project, filtered by state, machine,
-  project or harness. [Tour](docs/TUTORIAL.md)
+  project or harness. [See what every agent is doing](docs/TUTORIAL.md#see-what-every-agent-is-doing)
 - **Needs you, and Problems:** what is waiting on you, and what is stuck, failed or colliding on a file.
   [What a state means](docs/HOW-IT-WORKS.md#a-session)
 - **Answering:** permissions, questions and plans, plus a message, `/compact` or `/clear`.
@@ -121,15 +116,17 @@ them, after the same plan and `y` ([Uninstall](docs/OPERATIONS.md#uninstall)). Y
   [Usage and cost](docs/HOW-IT-WORKS.md#usage-and-cost)
 - **History:** ended sessions by day or a range of days, with model, duration, cost and how they ended; grouped by
   model, harness version, project, machine or your own feedback; two or more side by side; searched; exported as JSONL.
-  [History](docs/TUTORIAL.md#history)
+  [Look back, compare and export](docs/TUTORIAL.md#look-back-compare-and-export)
 - **The record:** each session's turns, model requests and tool calls, while it runs and after it ends: when, how
   long, which model, how many tokens, how each call went. The record carries no text unless you turn full capture on
   for a machine. [The record](docs/OPERATIONS.md#the-record)
 - **Issues and feedback:** the same failure across sessions is one issue, which you can claim, close with a reason,
   and hand to an agent as a brief; one closed as resolved reopens by itself if it comes back. Your own feedback goes on a session or on
-  one call. [Issues](docs/TUTORIAL.md#issues)
+  one call. [Find what keeps failing](docs/TUTORIAL.md#find-what-keeps-failing)
 - **A wall view** for a screen left on, and browser notifications when a session needs you, is stuck or fails, or a plan
-  window reaches 90 %. [Filter and keys](docs/TUTORIAL.md#filter-and-keys)
+  window reaches 90 %. [Keep a screen on it](docs/TUTORIAL.md#keep-a-screen-on-it)
+- **Your own apps:** any app that sends OpenTelemetry traces shows its model and tool calls beside your agents.
+  [OpenTelemetry traces](docs/OPERATIONS.md#opentelemetry-traces)
 - **Tools for your agents:** two read-only MCP tools, `fleet_status` and `session_detail`, so an agent in Claude Code or
   Codex reads the board. [Agent tools](docs/OPERATIONS.md#agent-tools)
 - **Claude Code, Codex, OpenCode, Hermes Agent and Pi.** OpenCode sessions are answered for their permissions and
@@ -152,7 +149,8 @@ them, after the same plan and `y` ([Uninstall](docs/OPERATIONS.md#uninstall)). Y
 
 ## Docs
 
-- [Tour](docs/TUTORIAL.md): every view, most with a screenshot.
+- [Docs site](https://iluvatarlabs.github.io/sitrep/): these documents as a website.
+- [Guide](docs/TUTORIAL.md): how to use each feature, one task at a time.
 - [How it works](docs/HOW-IT-WORKS.md): the pieces, what a session's state means, answering, cost, what is stored.
 - [Operations](docs/OPERATIONS.md): deploying, the phone, agent tools, settings, security, backup, upgrades,
   troubleshooting.
@@ -161,5 +159,6 @@ them, after the same plan and `y` ([Uninstall](docs/OPERATIONS.md#uninstall)). Y
 
 ## License
 
-[MIT](LICENSE). Third-party material keeps its own license: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), and
-[frontend/THIRD_PARTY_NOTICES.md](frontend/THIRD_PARTY_NOTICES.md) for the logos.
+[MIT](https://github.com/IluvatarLabs/sitrep/blob/main/LICENSE). Third-party material keeps its own license:
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), and [frontend/THIRD_PARTY_NOTICES.md](frontend/THIRD_PARTY_NOTICES.md)
+for the logos.

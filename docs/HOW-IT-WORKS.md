@@ -7,7 +7,8 @@
  workstation   Codex ──────── plugin + reporter ────┤
                OpenCode ───── reporter ─────────────┼──▶  SITREP server  ──▶  your browser (live)
                Pi ─────────── extension ────────────┤     (Node, SQLite)  ──▶  your phone
- server        Hermes ─────── read-only sidecar ────┘
+ server        Hermes ─────── read-only sidecar ────┤
+               any app ────── OpenTelemetry ────────┘
 ```
 
 | Piece | Where it runs | What it does |
@@ -19,6 +20,7 @@
 | `hermes-reporter` | Beside Hermes, as a sidecar | Reads Hermes's own store read-only and reports its sessions. It never answers |
 | `opencode-reporter` | Each machine that runs OpenCode | Follows OpenCode's background service through OpenCode's own client and reports its sessions, their asks and their answers |
 | The Pi extension, `pi-reporter` | Inside each Pi session | Reports the session from inside Pi. It never answers |
+| OpenTelemetry traces | Any app with an OpenTelemetry SDK | The app's own exporter sends its traces to the server, which shows each conversation as a session. It never answers ([OpenTelemetry traces](OPERATIONS.md#opentelemetry-traces)) |
 | The dashboard | Your browser | Served by the server and updated live |
 | The phone page | Your phone, served by the server at `/phone/` | The sessions that need you, each ask and its answer. It installs on the home screen and is notified when a session starts needing you |
 | The agent tools | The server, at `/api/fleet/mcp` | Two read-only tools an agent in Claude Code or Codex can call: what the fleet is doing, and one session's detail |
@@ -31,7 +33,8 @@ A report is the session's whole current state, never a change to it. A report th
 carries everything.
 
 A session is known by its machine and the id its harness gave it. A machine is known by a small id file the reporters
-share (`~/.claude/sitrep-machine-id`), so it keeps its row across reinstalls.
+share (`~/.claude/sitrep-machine-id`), so it keeps its row across reinstalls; an app that sends OpenTelemetry traces,
+by the host name it reports, else by the address its traces come from.
 
 Each session is in one state, shown with the same word, mark and colour everywhere:
 
@@ -60,7 +63,7 @@ yours.
   a desktop-app local project, a machine without the daemon) are shown, not answered.
 - **OpenCode** sessions, which the reporter sees only in OpenCode's background service, are answered through it: Allow
   once, Deny with or without a reason, and OpenCode's questions.
-- **Pi** and **Hermes** sessions are shown, not answered.
+- **Pi** and **Hermes** sessions, and those of apps that send OpenTelemetry traces, are shown, not answered.
 
 Where a Claude Code or Codex session can be answered you can also send it a message or `/compact`; a Claude Code session
 also takes `/clear`. An OpenCode session takes neither from the dashboard: type them in OpenCode.
@@ -74,6 +77,7 @@ That is all SITREP does to a session. It never controls a terminal, and never st
 - **Codex:** from the usage Codex records for each response in its session files, at the tier Codex recorded for it
   (fast, flex or ultrafast); a response with no recorded tier is priced at the standard rate.
 - **OpenCode, Pi and Hermes:** from the tokens each records per model.
+- **Apps that send OpenTelemetry traces:** from the tokens on each model call's span, each call counted once.
 
 The server prices the tokens with LiteLLM's public price table, plus your own overrides. Every cost is an estimate and
 is marked "est.". Plan windows show each provider's limits as the harness reports them.
@@ -85,7 +89,9 @@ usage, and the record: a row for each turn, model request and tool call, with yo
 issue, and the name each sign-in gave. History and the record are kept for as long as the retention settings say.
 
 By default no transcript is stored. The free text a report carries (a prompt's opening, a command, a failed tool's
-output) is redacted on the machine it comes from and cut to a fixed length, and the record's rows carry no text.
+output) is redacted on the machine it comes from and cut to a fixed length, and the record's rows carry no text. An
+app's traces keep no text at all: the server keeps only the names and figures it shows, and reads a tool call's input
+and a failed span's error only to fingerprint them, as a reporter does.
 
 Two options keep more, each set on a machine and off by default. Full capture keeps the record's text: prompts, the
 model's messages and visible reasoning, tool input and output, and each agent's whole prompt and answer. `fullPrompts`
@@ -102,8 +108,9 @@ SITREP is built for one person on a trusted LAN.
 
 - It speaks plain HTTP. By default anyone who can reach port 7487 can read every session; Settings → Require sign-in to
   view closes that.
-- One admin secret does everything else: the reporters send it with their reports, and you sign in with it to answer a
-  session, change a setting, leave feedback, claim or close an issue, export, and read kept text.
+- One admin secret does everything else: the reporters send it with their reports and apps with their traces, and you
+  sign in with it to answer a session, change a setting, leave feedback, claim or close an issue, export, and read kept
+  text.
 - From outside the LAN, reach it through an SSH tunnel. A phone reaches the phone page over your own private network
   through a TLS proxy on the server's machine, such as Tailscale Serve; the server believes a proxy's forwarded headers
   only when the proxy runs on that machine.

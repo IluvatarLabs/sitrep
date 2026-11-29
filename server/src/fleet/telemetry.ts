@@ -23,24 +23,35 @@ const LONG_PROMPT = 100_000;
 /** The only attributes read. */
 const WANTED = new Set(['event.name', 'request_id', 'session.id', 'agent_id', 'model', 'speed', 'input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_creation_tokens', 'cache_creation_5m_tokens', 'cache_creation_1h_tokens']);
 
-/** An OTLP AnyValue, of the kinds read here. */
-interface AnyValue {
+/** An OTLP AnyValue, of the kinds read here (otel.ts reads a string array's first value). */
+export interface AnyValue {
   stringValue?: unknown;
   intValue?: unknown;
   doubleValue?: unknown;
+  arrayValue?: unknown;
 }
 
-const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
-const field = (o: unknown, key: string): unknown => (typeof o === 'object' && o !== null ? (o as Record<string, unknown>)[key] : undefined);
+export const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+export const field = (o: unknown, key: string): unknown => (typeof o === 'object' && o !== null ? (o as Record<string, unknown>)[key] : undefined);
+
+/** The `attributes` of an OTLP record, resource or span, by key: only the keys in `wanted`, so nothing else is ever held. */
+export function attributesOf(o: unknown, wanted: ReadonlySet<string>): Map<string, AnyValue> {
+  const attrs = new Map<string, AnyValue>();
+  for (const a of list(field(o, 'attributes'))) {
+    const key = field(a, 'key');
+    if (typeof key === 'string' && wanted.has(key)) attrs.set(key, (field(a, 'value') ?? {}) as AnyValue);
+  }
+  return attrs;
+}
 
 /** A string value of 1 to `max` characters; null for anything else. */
-function str(v: AnyValue | undefined, max: number): string | null {
+export function str(v: AnyValue | undefined, max: number): string | null {
   const s = v?.stringValue;
   return typeof s === 'string' && s !== '' && s.length <= max ? s : null;
 }
 
 /** A token count: a whole number, 0 or more, sent as an int (a decimal string or a number), a double, or a string of digits. */
-function count(v: AnyValue | undefined): number | null {
+export function count(v: AnyValue | undefined): number | null {
   const raw = v?.intValue ?? v?.doubleValue ?? v?.stringValue;
   const n = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : Number.NaN;
   return Number.isSafeInteger(n) && n >= 0 ? n : null;
@@ -50,7 +61,7 @@ function count(v: AnyValue | undefined): number | null {
  * An OTLP time in nanoseconds (a decimal string or a number) as epoch ms, rounded: a double near 1.8e18 is within 256 ns, so a
  * whole millisecond can read just below itself. Null when absent or 0, which OTLP reads as unknown.
  */
-function ms(nanos: unknown): number | null {
+export function ms(nanos: unknown): number | null {
   const n = typeof nanos === 'string' || typeof nanos === 'number' ? Number(nanos) : Number.NaN;
   return Number.isFinite(n) && n > 0 ? Math.round(n / 1e6) : null;
 }
@@ -82,11 +93,7 @@ export function apiRequestsOf(body: unknown, now: number): { requests: ApiReques
   let rejected = 0;
   const records = list(field(body, 'resourceLogs')).flatMap((rl) => list(field(rl, 'scopeLogs')).flatMap((sl) => list(field(sl, 'logRecords'))));
   for (const record of records) {
-    const attrs = new Map<string, AnyValue>();
-    for (const a of list(field(record, 'attributes'))) {
-      const key = field(a, 'key');
-      if (typeof key === 'string' && WANTED.has(key)) attrs.set(key, (field(a, 'value') ?? {}) as AnyValue);
-    }
+    const attrs = attributesOf(record, WANTED);
     if (str(attrs.get('event.name'), LIMITS.short) !== 'api_request') continue;
     const request = requestOf(attrs, Math.min(ms(field(record, 'timeUnixNano')) ?? ms(field(record, 'observedTimeUnixNano')) ?? now, now));
     if (request) requests.push(request);

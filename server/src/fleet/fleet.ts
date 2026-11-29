@@ -83,7 +83,7 @@ const leftAt = (row: SessionRow): number => row.dropped_at ?? row.ended_at ?? ro
 const END_TEXT = { done: 'session ended', dropped: 'heartbeat lost' } as const;
 
 /** Sets `key` as the newest entry of a map kept in the order keys were last set, forgets the oldest past `cap`, and returns the value it had. */
-function setNewest<V>(map: Map<string, V>, key: string, value: V, cap: number): V | undefined {
+export function setNewest<V>(map: Map<string, V>, key: string, value: V, cap: number): V | undefined {
   const had = map.get(key);
   map.delete(key);
   map.set(key, value);
@@ -276,12 +276,12 @@ export class Fleet {
   }
 
   /**
-   * Stores a batch of Claude Code's API requests from one machine (`ingestRequests`), notes their models, and broadcasts each
-   * live session they changed.
+   * Stores a batch of Claude Code's API requests from one machine (`ingestRequests`), or an app's model requests from its traces
+   * under its harness, notes their models, and broadcasts each live session they changed.
    */
-  ingestRequests(machineId: string, requests: readonly ApiRequest[]): void {
-    if (requests.length === 0) return;
-    for (const sid of ingestRequests(this.db, machineId, requests, this.now(), this.pricing)) this.scheduleSession(sid);
+  ingestRequests(machineId: string, requests: readonly ApiRequest[], provider?: string, moved: readonly (readonly [from: string, to: string])[] = []): void {
+    if (requests.length === 0 && moved.length === 0) return;
+    for (const sid of ingestRequests(this.db, machineId, requests, this.now(), this.pricing, provider, moved)) this.scheduleSession(sid);
     this.notePrices(requests.map((r) => r.usage.model));
   }
 
