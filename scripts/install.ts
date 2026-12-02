@@ -1125,7 +1125,8 @@ function readArgs(argv: string[]): (InstallOptions & { apply: boolean; tokenStdi
   });
   if (v.help) return 'help';
   const url = v.url === undefined ? null : v.url.replace(/\/+$/, '');
-  if (url !== null && !/^https?:\/\/[^\s/]+$/.test(url)) throw new Error(`--url must be http:// or https:// and a host, such as http://192.0.2.10:7487, not "${url}"`);
+  // A host, optionally under a path prefix when a reverse proxy serves SITREP there, such as https://host/sitrep.
+  if (url !== null && !/^https?:\/\/[^\s/?#]+(\/[^\s?#]*)?$/.test(url)) throw new Error(`--url must be http:// or https:// and a host, optionally with a path prefix, such as http://192.0.2.10:7487 or https://host.example/sitrep, not "${url}"`);
   const port = v.port === undefined ? null : Number(v.port);
   if (port !== null && (!Number.isInteger(port) || port < 1 || port > 65535)) throw new Error('--port must be a whole number from 1 to 65535');
   const server = Boolean(v.server);
