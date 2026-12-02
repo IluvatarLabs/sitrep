@@ -3,7 +3,7 @@
 // handler over a factory that builds a fresh McpServer per request, served statelessly, so nothing is shared between requests.
 // The tools read only the views GET /state and GET /sessions/:id serve, by the dashboard's own rules (protocol.ts), and so return
 // no ask content and no kept text. routes.ts puts the rate limit, the Origin rule and the sign-in to view in front.
-import type { RequestHandler } from 'express';
+import type { Request, RequestHandler } from 'express';
 import type { CallToolResult } from '@modelcontextprotocol/server';
 import type { Fleet } from './fleet.js';
 import { serverVersion } from './compat.js';
@@ -15,9 +15,25 @@ const BODY_LIMIT = 65_536;
 /**
  * The address the client used, as Express reads it behind a trusted proxy (`req.protocol`) and the Host header, set
  * here on every request (whatever a client sent) for the factory: the adapter's own request URL is always `http://<Host>`
- * (@modelcontextprotocol/node@2.1.2 dist/index.mjs:386).
+ * (@modelcontextprotocol/node@2.1.2 dist/index.mjs:386). Behind a trusted proxy that serves SITREP under a sub path and
+ * strips it, its `X-Forwarded-Prefix` (e.g. `/sitrep`) is kept on the end, so the links open the page where the client sees it.
  */
 const ORIGIN_HEADER = 'x-sitrep-origin';
+/** A path prefix the proxy may name: one or more plain path segments, no query, no trailing slash once trimmed. */
+const PREFIX = /^(\/[A-Za-z0-9._~-]+)+$/;
+
+/**
+ * The sub path a trusted proxy serves SITREP under, from `X-Forwarded-Prefix`; "" when there is none, when the request did not
+ * come through a proxy Express trusts (the app's `trust proxy`, as `req.protocol` uses), or when the value is not a plain path.
+ */
+export function forwardedPrefix(req: Request): string {
+  const raw = req.get('x-forwarded-prefix');
+  if (!raw) return '';
+  const trust = req.app.get('trust proxy fn') as ((addr: string, i: number) => boolean) | undefined;
+  if (!trust?.(req.socket.remoteAddress ?? '', 0)) return '';
+  const prefix = raw.split(',')[0].trim().replace(/\/+$/, '');
+  return PREFIX.test(prefix) ? prefix : '';
+}
 /** What makes Codex run a tool without asking in its default mode, and Claude Code run calls in parallel. */
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
 const STATES = ['needs-you', 'working', 'idle', 'stuck', 'failed', 'done'] as const satisfies readonly State[];
@@ -195,7 +211,7 @@ export function mcpRoute(fleet: Fleet, logger: Logger): RequestHandler {
   };
   let node: ReturnType<typeof load> | undefined;
   return (req, res, next) => {
-    req.headers[ORIGIN_HEADER] = `${req.protocol}://${req.get('host') ?? ''}`;
+    req.headers[ORIGIN_HEADER] = `${req.protocol}://${req.get('host') ?? ''}${forwardedPrefix(req)}`;
     (node ??= load())
       .then((handle) => handle(req, res).catch((err: unknown) => onerror(err instanceof Error ? err : new Error(String(err)))))
       .catch(next);
