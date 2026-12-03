@@ -10,14 +10,19 @@ type Obj = Record<string, unknown>;
 /** The `respond` option: absent reads as the default `everything`; any value that is not a level reads as `off`. */
 export const respondLevel = (v: unknown): RespondLevel => (v === undefined || v === null ? 'everything' : (RESPOND_LEVELS.find((level) => level === v) ?? 'off'));
 
-/** Report.session.respond: the level as set, what the session takes now, and why a kind the level allows is missing. */
-export function respondInfo(level: RespondLevel, here: { activityFeed: boolean; interactive: boolean; permissionHooks: boolean | null }): RespondInfo {
+/**
+ * Report.session.respond: the level as set, what the session takes now, and why a kind the level allows is missing. A session
+ * an Agent SDK host's app runs (`hostApp`) takes no plan approval: the app sets the session's permission mode itself, so a plan
+ * approved from here holds for that turn only, and the app puts plan mode back at its next (seen in Poly: its engine leaves
+ * plan mode only at an approval given in Poly). The plan is approved in the app; sending it back works from here.
+ */
+export function respondInfo(level: RespondLevel, here: { activityFeed: boolean; interactive: boolean; permissionHooks: boolean | null; hostApp: boolean }): RespondInfo {
   // PermissionRequest hooks known not to run here first, then a run with no person's client on it.
   const limits: RespondLimit[] = [];
   if (here.permissionHooks === false) limits.push('no-permission-hooks');
   if (!here.interactive) limits.push('not-interactive');
   const accepts = acceptsFor(level, limits, here.activityFeed);
-  return { level, accepts, limits };
+  return { level, accepts: here.hostApp ? accepts.filter((kind) => kind !== 'plan-approve') : accepts, limits };
 }
 
 /** Redacted and held to `max` with the cut note after a cut; line breaks kept. */

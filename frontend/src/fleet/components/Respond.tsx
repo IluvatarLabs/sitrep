@@ -10,8 +10,8 @@ import { useEffect, useId, useRef, useState, type MutableRefObject, type ReactNo
 import { hashFor } from "../../route";
 import { fmtSpan } from "../format";
 import { ORCHESTRATOR_ROW } from "../logic";
-import { providerInfo } from "../provider";
-import { canAnswer, cantReason, clockOf, planBackOnly, shownAsk } from "../respond";
+import { appOf, providerInfo } from "../provider";
+import { canAnswer, cantReason, clockOf, planApprovedIn, planBackOnly, shownAsk } from "../respond";
 import "../shell/answer.css";
 import { ALSO_IN_TERMINAL, FeedFreshness, frameOf, RECEIPT_ICON, receiptOf, useAskDetail, useSender, type Frame, type Receipt } from "../shell/answering";
 import { stateLine, stateOf } from "../states";
@@ -106,7 +106,7 @@ function useChoices(askId: string | null): [Choices, (patch: ChoicesPatch) => vo
 }
 
 /** The form for an open ask: its kind's form, wired to the choices kept for it. */
-function AskForm({ detail, provider, choices, choose, backOnly, app, agent, busy, answer }: { detail: AskDetail; provider: ProviderName; choices: Choices; choose: (patch: ChoicesPatch) => void; backOnly: boolean; app: string; agent: string; busy: boolean; answer: (body: Record<string, unknown>) => void }) {
+function AskForm({ detail, provider, choices, choose, backOnly, approvedIn, app, agent, busy, answer }: { detail: AskDetail; provider: ProviderName; choices: Choices; choose: (patch: ChoicesPatch) => void; backOnly: boolean; approvedIn: string | null; app: string; agent: string; busy: boolean; answer: (body: Record<string, unknown>) => void }) {
   const { tab, drafts, plan, feedback, allow, reason } = choices;
   switch (detail.ask.kind) {
     case "question": {
@@ -122,7 +122,7 @@ function AskForm({ detail, provider, choices, choose, backOnly, app, agent, busy
     case "plan": {
       const sendBack = backOnly || plan === "keep";
       const submit = () => answer(sendBack ? { kind: "plan-feedback", text: feedback } : { kind: "plan-approve", mode: plan });
-      return <PlanForm detail={detail} app={app} agent={agent} busy={busy} backOnly={backOnly} choice={plan} feedback={feedback} onChoice={(c) => choose({ plan: c })} onFeedback={(t) => choose({ feedback: t })} onSubmit={submit} />;
+      return <PlanForm detail={detail} app={app} agent={agent} busy={busy} backOnly={backOnly} approvedIn={approvedIn} choice={plan} feedback={feedback} onChoice={(c) => choose({ plan: c })} onFeedback={(t) => choose({ feedback: t })} onSubmit={submit} />;
     }
     default: {
       const submit = (ok: boolean) => {
@@ -178,6 +178,9 @@ export function AnswerBody(props: { s: SessionView; now: number; serverFeedOn: b
   const seen = ctx.liveSession(s.id) ?? s;
   const at = ctx.serverNow();
   const frame: Frame = current ? frameOf(current, seen, at) : ask?.state === "closed" ? "hidden" : "form";
+  // Where else an open ask is answered: its terminal, or the app that runs the session (provider appOf: Poly).
+  const alsoIn = appOf(s.hostSurface);
+  const alsoThere = alsoIn ? `Also in ${alsoIn}` : ALSO_IN_TERMINAL;
   const askOpen = !!ask && ask.state !== "closed";
   const replyable = askOpen && frame === "form" && !!detail?.ask.allowsReply;
   const answer = (body: Record<string, unknown>) => {
@@ -196,14 +199,14 @@ export function AnswerBody(props: { s: SessionView; now: number; serverFeedOn: b
   let panel: ReactNode = null;
   if (!edge && !signedIn) {
     panel = (
-      <AnswerPanel s={s} now={now} ask={ask} also={askOpen ? ALSO_IN_TERMINAL : ""}>
+      <AnswerPanel s={s} now={now} ask={ask} also={askOpen ? alsoThere : ""}>
         <SignInPanel />
       </AnswerPanel>
     );
   } else if (!edge && current && frame !== "hidden") {
     let shown: { also: string; body: ReactNode } | null = null;
     if (frame === "form") {
-      shown = { also: ALSO_IN_TERMINAL, body: <AskForm detail={current} provider={s.provider} choices={choices} choose={choose} backOnly={kind === "plan" && planBackOnly(s)} app={app} agent={agent} busy={busy} answer={answer} /> };
+      shown = { also: alsoThere, body: <AskForm detail={current} provider={s.provider} choices={choices} choose={choose} backOnly={kind === "plan" && planBackOnly(s)} approvedIn={planApprovedIn(s)} app={app} agent={agent} busy={busy} answer={answer} /> };
     } else {
       const r = receiptOf(frame, { detail: current, s: seen, now: at, app, agent, noMessageBox: boxEdge !== null });
       if (r) shown = { also: r.also, body: <ReceiptBlock r={r} busy={busy} onDiscard={(id) => void run(() => ctx.api.discard(id))} /> };
@@ -219,7 +222,7 @@ export function AnswerBody(props: { s: SessionView; now: number; serverFeedOn: b
 
   // ---- the message box ----
   let compose: ReactNode = null;
-  if (boxEdge) compose = <OffNote edge={boxEdge} reason={cantReason(s)} machine={s.machine.name} app={app} provider={s.provider} />;
+  if (boxEdge) compose = <OffNote edge={boxEdge} reason={cantReason(s)} machine={s.machine.name} app={app} provider={s.provider} surface={s.hostSurface} />;
   else if (signedIn) {
     // A message replaces the open ask only while its form shows and the ask takes a reply.
     const pending = replyable ? (detail?.ask.kind ?? null) : null;

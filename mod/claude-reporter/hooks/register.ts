@@ -86,11 +86,16 @@ interface Runtime {
   stopTimers: () => void;
   /**
    * Every report's `reporter` block, built by session.start and unchanged until the next: this plugin and its version (with a
-   * dev build's commit), the Claude Code running it, and the session's surface (`background` for a `claude --bg` job,
-   * `headless` with none).
+   * dev build's commit), the Claude Code running it, and the session's surface (`background` for a `claude --bg` job, else
+   * Claude Code's surface, else the app an Agent SDK host named itself by (`client`), else `headless`).
    */
   reporter: Report['reporter'];
-  /** False for a `claude -p` run: no person's client is on it, so it never answers. */
+  /**
+   * The app an Agent SDK host named itself by (clientAppName), for a session with no surface of Claude Code's; null in a
+   * terminal or other surface, and for a host that names none. That app is the session's client: its person's window.
+   */
+  client: string | null;
+  /** False for a `claude -p` run and an SDK host that names no app: no person's client is on it, so it never answers. */
   interactive: boolean;
   /** This machine, sent with every report; null while its id cannot be read, so retried until it can (thisMachine). */
   machine: MachineInfo | null;
@@ -263,7 +268,8 @@ const passOn = <E, R>(_$: Engine, e: E, next: (e: E) => R): R => next(e);
 // ---- what the session says of answering -------------------------------------------------------------------------------
 
 /** What the session says of answering in its reports; sent at level `off` too, so the dashboard can say so. */
-const respondState = (r: Runtime): RespondInfo => respondInfo(opts.respond, { activityFeed: opts.activityFeed, interactive: r.interactive, permissionHooks: answering.permissionHooks });
+const respondState = (r: Runtime): RespondInfo =>
+  respondInfo(opts.respond, { activityFeed: opts.activityFeed, interactive: r.interactive, permissionHooks: answering.permissionHooks, hostApp: r.client !== null });
 
 /** Whether the mod takes this kind of answer now: its own switches and the server's last word. */
 const takes = (r: Runtime | null, kind: RespondKind): boolean => !!r && r.transport.respond && !r.state.ended && respondState(r).accepts.includes(kind);
@@ -473,10 +479,13 @@ function readUsage($: Engine, r: Runtime): Promise<void> {
   });
 }
 
-/** The roster of attached clients: none is a background session nobody is on. */
+/**
+ * The roster of attached clients: none is a background session nobody is on. An Agent SDK host that named its app draws on
+ * no surface of Claude Code's, yet is the session's client for as long as the session runs, so its session is attached.
+ */
 function readSurfaces($: Engine, r: Runtime): Promise<void> {
   return logged($, 'session.surfaces', async () => {
-    const attached = (await $.session.surfaces()).length > 0;
+    const attached = (await $.session.surfaces()).length > 0 || r.client !== null;
     r.state = setAttached(r.state, attached);
   });
 }
@@ -1168,12 +1177,23 @@ function sayMessagesOn($: Engine, r: Runtime): void {
 
 // ---- session start and end, and /sitrep ----------------------------------------------------------------------
 
+/**
+ * The app an Agent SDK host names itself by, from `CLAUDE_AGENT_SDK_CLIENT_APP`, the SDK's own variable for it (agent-sdk
+ * `sdk.d.ts`, `Options.env`: "Your app/library identifier (e.g., \"my-app/1.0.0\")"; Claude Code sends it only as its
+ * `x-client-app` header and in its User-Agent): the name before the version, cut to a short line; null when unset or blank.
+ * It names the session's client as a Codex thread's `originator` does, and is shown the same way.
+ */
+function clientAppName(value: string | undefined): string | null {
+  const name = (value ?? '').split('/')[0]!.replace(/\s+/g, ' ').trim().slice(0, LIMITS.short);
+  return name === '' ? null : name;
+}
+
 /** session.start, also after a hot reload: builds the state, registers /sitrep and the plan tool, starts the timers. */
 async function sessionStarted($: Engine, e: { cwd: string; surface: string | null }): Promise<void> {
   rt?.stopTimers();
   const now = nowMs();
   // What the session says of itself, each read with its own fallback.
-  const [id, model, root, repo, engine, usage, sessionKind] = await Promise.all([
+  const [id, model, root, repo, engine, usage, sessionKind, sdkClient] = await Promise.all([
     quietly(() => $.session.id(), `unknown-${now}`),
     quietly<string | null>(() => $.session.model(), null),
     quietly<string | null>(() => $.session.root(), e.cwd),
@@ -1182,7 +1202,10 @@ async function sessionStarted($: Engine, e: { cwd: string; surface: string | nul
     quietly(() => $.session.usage(), null),
     // Set by Claude Code for a `claude --bg` job (`bg`) and its daemon's own sessions; Claude reads any value as background.
     quietly(() => $.env.get('CLAUDE_CODE_SESSION_KIND'), undefined),
+    // Set by an Agent SDK host that names its app (clientAppName); read only where Claude Code draws on no surface.
+    quietly(() => $.env.get('CLAUDE_AGENT_SDK_CLIENT_APP'), undefined),
   ]);
+  const client = e.surface === null ? clientAppName(sdkClient) : null;
   const prev = rt;
   // A reload under the same id keeps what it knew of the session; a new id starts over.
   const same = prev !== null && prev.state.id === id;
@@ -1210,10 +1233,11 @@ async function sessionStarted($: Engine, e: { cwd: string; surface: string | nul
       name: 'claude-reporter',
       version,
       engineVersion: engine?.version ?? null,
-      hostSurface: sessionKind !== undefined ? 'background' : (e.surface ?? 'headless'),
+      hostSurface: sessionKind !== undefined ? 'background' : (e.surface ?? client ?? 'headless'),
       ...(build ? { build } : {}),
     },
-    interactive: e.surface !== null,
+    client,
+    interactive: e.surface !== null || client !== null,
     machine,
     storedName,
     muted,

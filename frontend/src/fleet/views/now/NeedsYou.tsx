@@ -45,7 +45,7 @@ function Row({ item, now, machine }: { item: QueueItem; now: number; machine: st
   else {
     // As the session page decides it (PageComposer): a switch off first, else what the session can't take.
     const off = respond === null || !respond.settingsOn || !respond.me?.enabled || canAnswer(s, openAsk(s)?.kind ?? null) !== "cant";
-    act = <OffNote edge={off ? "off" : "cant"} reason={cantReason(s)} machine={s.machine.name} app={providerInfo(s.provider).app} provider={s.provider} />;
+    act = <OffNote edge={off ? "off" : "cant"} reason={cantReason(s)} machine={s.machine.name} app={providerInfo(s.provider).app} provider={s.provider} surface={s.hostSurface} />;
   }
   return (
     <li className="nw-row">

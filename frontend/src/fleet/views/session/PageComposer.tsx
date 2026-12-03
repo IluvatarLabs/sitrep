@@ -31,7 +31,7 @@ export function PageComposer({ s, footRef }: { s: SessionView; footRef?: Ref<HTM
   };
 
   let body;
-  if (edge) body = <OffNote edge={edge} reason={cantReason(s)} machine={s.machine.name} app={app} provider={s.provider} />;
+  if (edge) body = <OffNote edge={edge} reason={cantReason(s)} machine={s.machine.name} app={app} provider={s.provider} surface={s.hostSurface} />;
   else if (!me?.signedIn) body = <SignInPanel lead="Sign in to send a message" />;
   else {
     const box: ComposeProps = { name: s.name, agent, commands, pending: null, busy, error, draft, onDraft: setDraft, onSend: (text) => void send(text), confirmClear: clearAsked, onConfirmClear: setClearAsked };

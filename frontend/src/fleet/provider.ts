@@ -46,12 +46,23 @@ const SURFACE = new Map<string, string | null>([
   ["headless", "headless"],
   ["codex_exec", "headless"],
   ["background", "background"],
+  // Poly: a Claude Code session it runs through the Agent SDK (claude-reporter's `client`) or a Codex thread its own
+  // app-server started (originator `poly`).
+  ["poly", "Poly"],
 ]);
 
 export function surfaceLabel(surface: string | null): string | null {
   const value = surface?.trim() ?? "";
   if (value === "") return null;
   return SURFACE.has(value) ? (SURFACE.get(value) ?? null) : value;
+}
+
+/**
+ * The app a session's person answers it in, in place of a terminal, by its surface: Poly, for a Claude Code session it runs
+ * through the Agent SDK and for a Codex thread of its own app-server (which only Poly can answer). Null for any other.
+ */
+export function appOf(surface: string | null): string | null {
+  return surface?.trim() === "poly" ? "Poly" : null;
 }
 
 /** A run nobody can answer by its surface (`headless`, `codex_exec`, labelled "headless" above): protocol.ts's test. */

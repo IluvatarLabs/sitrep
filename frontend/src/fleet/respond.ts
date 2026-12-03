@@ -1,6 +1,7 @@
 // What the console shows for answering a session, worked out from one SessionView, the server's switches and the sign-in.
 // Single owner: signed in means Admin, and Admin may answer every session. Pure.
 import { LEVEL_KINDS, type RespondLimit } from "../../../server/src/fleet/protocol";
+import { surfaceLabel } from "./provider";
 import { cardKind, liveOpenAsk, openAsk } from "./states";
 import type { AskDetail, AskKind, AskSummary, DashboardCommand, Delivery, DeliveryKind, Provider, ProviderName, QuestionAnswer, RespondKind, RespondMe, SessionView } from "./types";
 
@@ -52,8 +53,19 @@ export function canAnswer({ respond: r, compat }: Pick<SessionView, "respond" | 
   return r.accepts.length > 0 && levelAllows ? "cant" : "off";
 }
 
-/** A plan this session can only send back: approving needs permission hooks it doesn't run. */
+/**
+ * A plan this session can only send back: approving needs permission hooks it doesn't run, or the session runs in an app that
+ * sets its plan mode itself (planApprovedIn).
+ */
 export const planBackOnly = ({ respond: r }: Pick<SessionView, "respond">): boolean => !!r && r.accepts.includes("plan-feedback") && !r.accepts.includes("plan-approve");
+
+/**
+ * Where a plan this session can only send back is approved when its permission hooks do run: the app an Agent SDK host named
+ * (its surface's label, "Poly"), whose own plan mode an approval from here would not change (claude-reporter respond.ts
+ * respondInfo, `hostApp`). Null when its permission hooks do not run, or it names no surface.
+ */
+export const planApprovedIn = ({ respond: r, hostSurface }: Pick<SessionView, "respond" | "hostSurface">): string | null =>
+  !r || r.limits.includes("no-permission-hooks") ? null : surfaceLabel(hostSurface);
 
 /**
  * Whether a session takes an answer from a row now: it waits on its person, or holds an open ask whatever its status,

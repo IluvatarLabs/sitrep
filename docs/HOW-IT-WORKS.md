@@ -58,9 +58,11 @@ server for the answer. Signed in, you answer in the dashboard or on the phone pa
 exactly that answer. You can still answer in the terminal: the first answer wins, and the dashboard says what became of
 yours.
 
-- **Claude Code** sessions are answered through the plugin.
+- **Claude Code** sessions are answered through the plugin, and so are those an app runs through the Agent SDK when the app
+  names itself, as Poly does, except a plan's approval, which is given in the app because the app sets its own plan mode.
+  A `claude -p` run, or an SDK host that names no app, is headless and takes no answers.
 - **Codex** sessions running in Codex's managed daemon on that machine are answered through it. The others (`codex exec`,
-  a desktop-app local project, a machine without the daemon) are shown, not answered.
+  a desktop-app local project, a thread of Poly's own app-server, a machine without the daemon) are shown, not answered.
 - **OpenCode** sessions, which the reporter sees only in OpenCode's background service, are answered through it: Allow
   once, Deny with or without a reason, and OpenCode's questions.
 - **Pi** and **Hermes** sessions, and those of apps that send OpenTelemetry traces, are shown, not answered.

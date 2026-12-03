@@ -614,7 +614,7 @@ export function openAsk<A extends Pick<AskSummary, 'agentId' | 'openedAt' | 'sta
   return main ?? any;
 }
 
-/** A run nobody can answer by its surface: `claude -p` and the SDK (`headless`), `codex exec` (`codex_exec`). */
+/** A run nobody can answer by its surface: `claude -p` and an SDK host that names no app (`headless`), `codex exec` (`codex_exec`). */
 export function isHeadlessSurface(surface: string | null): boolean {
   const value = surface?.trim() ?? '';
   return value === 'headless' || value === 'codex_exec';
@@ -1155,7 +1155,8 @@ export interface SessionView {
   compat: ReporterCompat;
   /**
    * Report.reporter.hostSurface as last reported. Claude: `terminal`, `desktop`, `vscode` or `mobile` (Claude Code's surface),
-   * `headless` with no surface (`claude -p`, the SDK), `background` for a `claude --bg` or agent-view job. Codex: the thread's
+   * else the app an Agent SDK host names itself by (`CLAUDE_AGENT_SDK_CLIENT_APP`'s name: `poly` for Poly), else `headless`
+   * (`claude -p`, an SDK host that names none), and `background` for a `claude --bg` or agent-view job. Codex: the thread's
    * `session_meta.originator` exactly as Codex writes it (`Codex Desktop`, `codex-tui`, `Claude Code`, `codex_exec`, …).
    * Null when not known (older reporters).
    */

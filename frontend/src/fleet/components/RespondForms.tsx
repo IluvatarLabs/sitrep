@@ -240,8 +240,8 @@ const PLAN_NOTES: Record<PlanMode, string> = {
   default: "Edits need your approval.",
 };
 
-export function PlanForm(props: { detail: AskDetail; app: string; agent: string; backOnly: boolean; choice: PlanChoice; feedback: string; onChoice: (c: PlanChoice) => void; onFeedback: (t: string) => void; onSubmit: () => void; busy: boolean }) {
-  const { app, agent, backOnly, onChoice } = props;
+export function PlanForm(props: { detail: AskDetail; app: string; agent: string; backOnly: boolean; approvedIn: string | null; choice: PlanChoice; feedback: string; onChoice: (c: PlanChoice) => void; onFeedback: (t: string) => void; onSubmit: () => void; busy: boolean }) {
+  const { app, agent, backOnly, approvedIn, onChoice } = props;
   const radioName = `${useId()}-plan`;
   const plan = props.detail.ask.plan;
   // A session that can only send a plan back has "keep planning" as its one choice.
@@ -263,11 +263,20 @@ export function PlanForm(props: { detail: AskDetail; app: string; agent: string;
       <span className="answer-opt-desc">{PLAN_NOTES[mode]}</span>
     </label>
   ));
-  // Shown when the session takes plan feedback but not plan approval (`respond.accepts`): its permission hooks do not run.
+  // Shown when the session takes plan feedback but not plan approval (`respond.accepts`): its permission hooks do not run, or
+  // it runs in an app that sets its plan mode itself (`approvedIn`, respond.ts planApprovedIn).
   const ways = backOnly ? (
     <>
       <p className="answer-note">
-        This session can't take an approval from the dashboard, because {app} doesn't run the reporter's permission hooks on this computer, as where an organization manages {app}. Approve the plan in the terminal, or send it back from here.
+        {approvedIn !== null ? (
+          <>
+            This session runs in {approvedIn}, which sets its plan mode itself, so an approval from here would not hold there. Approve the plan in {approvedIn}, or send it back from here.
+          </>
+        ) : (
+          <>
+            This session can't take an approval from the dashboard, because {app} doesn't run the reporter's permission hooks on this computer, as where an organization manages {app}. Approve the plan in the terminal, or send it back from here.
+          </>
+        )}
       </p>
       <fieldset className="answer-opts" aria-label="Plan feedback">
         {keepOption}

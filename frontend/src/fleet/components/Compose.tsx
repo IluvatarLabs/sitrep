@@ -4,6 +4,7 @@
 // Styles: shell/answer.css.
 import { useState, type KeyboardEvent } from "react";
 import { isKnownProvider } from "../../../../server/src/fleet/protocol";
+import { appOf } from "../provider";
 import { ASK_WORD, COMMANDS, type CantReason, type SlashCommand } from "../respond";
 import type { AskKind, ProviderName } from "../types";
 import { useRespond } from "../useRespond";
@@ -14,12 +15,13 @@ export const commandsOf = (p: ProviderName): readonly SlashCommand[] => (isKnown
 
 /**
  * Where a session that can't take this from here is answered, one line, with why on hover: answering is off, or the session
- * is answered in the Codex app or its terminal (a `claude -p` run takes no answers at all). A harness the console has no entry
+ * is answered in the Codex app, in Poly (a Codex thread of Poly's own app-server, provider appOf), or in its terminal (a
+ * `claude -p` run takes no answers at all). A harness the console has no entry
  * for is answered in its own app: one whose reporter takes its asks but has no limit to name (`managed`: OpenCode)
  * takes no message from here; any other (`observe-only`: Hermes, Pi; or one whose answers cannot reach it) is only observed.
  * On a server with no admin secret answering is off for want of one, not by a setting: OffNote says that on hover instead.
  */
-function offWords(edge: "off" | "cant", reason: CantReason, machine: string, app: string, provider: ProviderName): { head: string; why: string } {
+function offWords(edge: "off" | "cant", reason: CantReason, machine: string, app: string, provider: ProviderName, surface: string | null): { head: string; why: string } {
   if (edge === "off") return { head: "Answering is off", why: "The server's answering or activity feed setting, or this session's respond option, is off." };
   if (!isKnownProvider(provider)) {
     const why = reason === "managed" ? `The dashboard answers this ${app} session's permission requests and questions; messages are typed in ${app}.` : `The dashboard observes ${app} sessions; it does not answer them.`;
@@ -34,8 +36,11 @@ function offWords(edge: "off" | "cant", reason: CantReason, machine: string, app
     }
     case "desktop-app":
       return { head: "Answer in the Codex app", why: "A Codex desktop-app local project runs in the app's own app-server, so only the app can answer it." };
-    case "observe-only":
+    case "observe-only": {
+      const there = appOf(surface);
+      if (there) return { head: `Answer in ${there}`, why: `It runs in ${there}'s own Codex app-server, outside ${machine}'s Codex daemon, so only ${there} can answer it.` };
       return { head: "Answer in its terminal", why: `It runs outside ${machine}'s Codex daemon (a desktop-app local project, an excluded CLI run, or codex exec).` };
+    }
     case "managed":
       return { head: "Answer in its terminal", why: `${app} doesn't run the reporter's permission hooks on this computer; questions and messages still work from here.` };
     case "print":
@@ -46,10 +51,10 @@ function offWords(edge: "off" | "cant", reason: CantReason, machine: string, app
 }
 
 /** The note in place of the message box when answering is off or the session can't be answered from here. */
-export function OffNote({ edge, reason, machine, app, provider }: { edge: "off" | "cant"; reason: CantReason; machine: string; app: string; provider: ProviderName }) {
+export function OffNote({ edge, reason, machine, app, provider, surface }: { edge: "off" | "cant"; reason: CantReason; machine: string; app: string; provider: ProviderName; surface: string | null }) {
   // A server with no admin secret (RespondMe.open) has no sign-in to answer under: the top bar's words for it (SignIn NoSecretNote).
   const noSecret = useRespond()?.me?.open === true;
-  const { head, why } = offWords(edge, reason, machine, app, provider);
+  const { head, why } = offWords(edge, reason, machine, app, provider, surface);
   return (
     <div className="compose-off" title={edge === "off" && noSecret ? NO_SECRET_WHY : why}>
       <b>{head}</b>
