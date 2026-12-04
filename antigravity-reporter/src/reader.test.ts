@@ -10,9 +10,12 @@ import {
   AntigravityReader,
   cleanPromptText,
   effortFromModel,
+  isSystemHookMessage,
   parseTimestamp,
   parseTranscript,
   parseWorkspaceUris,
+  splitModelEffort,
+  summarizeAntigravityCall,
   unwrapToolArgs,
 } from './reader.js';
 
@@ -78,7 +81,10 @@ describe('pure reader helpers', () => {
     expect(parseWorkspaceUris('not-json').cwd).toBe('');
   });
 
-  it('extracts effort suffixes from Antigravity model IDs and unwraps JSON-stringified tool args', () => {
+  it('splits effort suffixes from Antigravity model IDs and unwraps JSON-stringified tool args', () => {
+    expect(splitModelEffort('gemini-2.5-pro-xhigh')).toEqual({ model: 'gemini-2.5-pro', effort: 'xhigh' });
+    expect(splitModelEffort('gemini-2.5-flash-medium')).toEqual({ model: 'gemini-2.5-flash', effort: 'medium' });
+    expect(splitModelEffort('gemini-2.5-flash-lite')).toEqual({ model: 'gemini-2.5-flash-lite', effort: null });
     expect(effortFromModel('gemini-2.5-pro-xhigh')).toBe('xhigh');
     expect(effortFromModel('gemini-2.5-flash-medium')).toBe('medium');
     expect(effortFromModel('gemini-2.5-flash-lite')).toBeNull();
@@ -89,9 +95,16 @@ describe('pure reader helpers', () => {
     });
   });
 
-  it('strips USER_REQUEST, poly-note, and SYSTEM_MESSAGE wrappers for clean titles', () => {
+  it('strips USER_REQUEST, poly-note, and SYSTEM_MESSAGE wrappers and filters SessionStart / SYSTEM_SDK hook boilerplate', () => {
     expect(cleanPromptText('<USER_REQUEST>\n<poly-note>\nContext note\n</poly-note>\nFix the retry bug\n</USER_REQUEST>')).toBe('Fix the retry bug');
     expect(cleanPromptText('The following is a <SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-04T00:00:00Z content=Inspect auth module\n</SYSTEM_MESSAGE>')).toBe('Inspect auth module');
+    const sessionStartHook =
+      'The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\nThe following system message was injected by a SessionStart hook:\nLoad project guidelines\n</SYSTEM_MESSAGE>';
+    expect(isSystemHookMessage('SYSTEM_SDK', 'anything')).toBe(true);
+    expect(isSystemHookMessage('SYSTEM', sessionStartHook)).toBe(true);
+    expect(isSystemHookMessage('SYSTEM', 'The following is a <SYSTEM_MESSAGE>\nInternal notice\n</SYSTEM_MESSAGE>')).toBe(true);
+    expect(isSystemHookMessage('SYSTEM', 'The following is a <SYSTEM_MESSAGE>\n[Message] content=Real task\n</SYSTEM_MESSAGE>')).toBe(false);
+    expect(cleanPromptText(sessionStartHook)).toBe('');
   });
 
   it('reads config with ANTIGRAVITY_REPORTER_* override and CODEX_REPORTER_* fallback', () => {
@@ -194,10 +207,11 @@ describe('parseTranscript', () => {
     const parsed = parseTranscript(jsonl, 'full');
     expect(parsed.firstUserPrompt).toBe('Add exponential backoff');
     expect(parsed.lastAssistantText).toBe('All edits applied.');
-    expect(parsed.model).toBe('gemini-2.5-pro-xhigh');
+    expect(parsed.model).toBe('gemini-2.5-pro');
     expect(parsed.effort).toBe('xhigh');
     expect(parsed.contextTokens).toBe(28000);
     expect(parsed.requests).toHaveLength(2);
+    expect(parsed.requests[0]).toMatchObject({ model: 'gemini-2.5-pro', effort: 'xhigh' });
     expect(parsed.turns).toHaveLength(1);
     expect(parsed.turns[0]?.prompt).toContain('Add exponential backoff');
     expect(parsed.tools).toHaveLength(3);
@@ -214,10 +228,152 @@ describe('parseTranscript', () => {
         { id: 'step-2', text: 'Edit retry.ts', state: 'active' },
       ],
     });
-    // Usage has std bucket (two planner responses) and long bucket (checkpoint > 272k prompt tokens).
+    // Usage strips effort suffix from model ID and splits std vs long (> 272k prompt tokens).
+    expect(parsed.usageByModel.every((u) => u.model === 'gemini-2.5-pro')).toBe(true);
     expect(parsed.usageByModel.find((u) => u.tier === 'std')?.tokens).toMatchObject({ input: 20000, output: 1000, cacheRead: 24000 });
     expect(parsed.usageByModel.find((u) => u.tier === 'long')?.tokens).toMatchObject({ input: 5000, output: 900, cacheRead: 280000 });
     expect(parsed.toolOpen).toBe(false);
+  });
+
+  it('skips SessionStart / SYSTEM_SDK hook messages before real subagent [Message] and root USER_INPUT prompts', () => {
+    const subagentJsonl = [
+      JSON.stringify({
+        step_index: 0,
+        source: 'SYSTEM_SDK',
+        type: 'SYSTEM_MESSAGE',
+        status: 'DONE',
+        created_at: '2026-12-04T10:00:00Z',
+        content: 'The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\nThe following system message was injected by a SessionStart hook:\nEnv setup\n</SYSTEM_MESSAGE>',
+      }),
+      JSON.stringify({
+        step_index: 1,
+        source: 'SYSTEM',
+        type: 'SYSTEM_MESSAGE',
+        status: 'DONE',
+        created_at: '2026-12-04T10:00:01Z',
+        content: 'The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-04T10:00:01Z sender=root content=Audit retry loop\n</SYSTEM_MESSAGE>',
+      }),
+    ].join('\n');
+    const subParsed = parseTranscript(subagentJsonl, 'trace');
+    expect(subParsed.firstSystemPrompt).toBe('Audit retry loop');
+    expect(subParsed.turns).toHaveLength(0);
+
+    const rootJsonl = [
+      JSON.stringify({
+        step_index: 0,
+        source: 'SYSTEM_SDK',
+        type: 'USER_INPUT',
+        status: 'DONE',
+        created_at: '2026-12-04T10:00:00Z',
+        content: 'The following is a <SYSTEM_MESSAGE>\nThe following system message was injected by a SessionStart hook:\nRules\n</SYSTEM_MESSAGE>',
+      }),
+      JSON.stringify({
+        step_index: 1,
+        source: 'SYSTEM',
+        type: 'USER_INPUT',
+        status: 'DONE',
+        created_at: '2026-12-04T10:00:01Z',
+        content: 'The following is a <SYSTEM_MESSAGE>\nBackground notice\n</SYSTEM_MESSAGE>',
+      }),
+      JSON.stringify({
+        step_index: 2,
+        source: 'USER_EXPLICIT',
+        type: 'USER_INPUT',
+        status: 'DONE',
+        created_at: '2026-12-04T10:00:02Z',
+        content: '<USER_REQUEST>\nFix retry logic\n</USER_REQUEST>',
+      }),
+    ].join('\n');
+    const rootParsed = parseTranscript(rootJsonl, 'full');
+    expect(rootParsed.firstUserPrompt).toBe('Fix retry logic');
+    expect(rootParsed.firstSystemPrompt).toBeNull();
+    expect(rootParsed.turns).toHaveLength(1);
+    expect(rootParsed.turns[0]?.stepIndex).toBe(2);
+  });
+
+  it('normalizes PascalCase tool args, maps CANCELED to failed, and keeps toolOpen true while a parallel sibling is RUNNING', () => {
+    expect(summarizeAntigravityCall('run_command', { WaitMsBeforeAsync: 5000, CommandLine: 'npm test' })).toBe('run_command npm test');
+    expect(summarizeAntigravityCall('read_file', { StartLine: 1, Path: '/home/dev/app.ts' })).toBe('read_file /home/dev/app.ts');
+    expect(summarizeAntigravityCall('replace_file_content', { AllowMultiple: false, TargetFile: '/home/dev/worker.ts' })).toBe('replace_file_content /home/dev/worker.ts');
+
+    const parallelRunning = [
+      JSON.stringify({
+        step_index: 1,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: '2026-12-04T10:00:00Z',
+        model: 'gemini-2.5-pro-high',
+        tool_calls: [
+          { name: 'run_command', args: { WaitMsBeforeAsync: '5000', CommandLine: '"npm test"' } },
+          { name: 'read_file', args: { StartLine: '1', Path: '"/home/dev/app.ts"' } },
+        ],
+      }),
+      JSON.stringify({
+        step_index: 2,
+        source: 'MODEL',
+        type: 'GENERIC',
+        status: 'RUNNING',
+        created_at: '2026-12-04T10:00:01Z',
+        content: 'Created At: 2026-12-04T10:00:01Z\nStill running',
+      }),
+      JSON.stringify({
+        step_index: 3,
+        source: 'MODEL',
+        type: 'GENERIC',
+        status: 'DONE',
+        created_at: '2026-12-04T10:00:02Z',
+        content: 'Created At: 2026-12-04T10:00:02Z\nCompleted At: 2026-12-04T10:00:02Z\nRead ok',
+      }),
+    ];
+
+    const whileOpen = parseTranscript(parallelRunning.join('\n'), 'trace');
+    expect(whileOpen.toolOpen).toBe(true);
+    expect(whileOpen.activity[0]?.text).toBe('run_command npm test');
+    expect(whileOpen.activity[1]?.text).toBe('read_file /home/dev/app.ts');
+
+    const afterNextPlanner = parseTranscript(
+      [
+        ...parallelRunning,
+        JSON.stringify({
+          step_index: 4,
+          source: 'MODEL',
+          type: 'PLANNER_RESPONSE',
+          status: 'DONE',
+          created_at: '2026-12-04T10:00:10Z',
+          model: 'gemini-2.5-pro-high',
+          content: 'Done.',
+        }),
+      ].join('\n'),
+      'trace',
+    );
+    expect(afterNextPlanner.toolOpen).toBe(false);
+
+    const canceled = parseTranscript(
+      [
+        JSON.stringify({
+          step_index: 1,
+          source: 'MODEL',
+          type: 'PLANNER_RESPONSE',
+          status: 'DONE',
+          created_at: '2026-12-04T10:00:00Z',
+          model: 'gemini-2.5-pro-high',
+          tool_calls: [{ name: 'run_command', args: { CommandLine: '"sleep 60"' } }],
+        }),
+        JSON.stringify({
+          step_index: 2,
+          source: 'MODEL',
+          type: 'GENERIC',
+          status: 'CANCELED',
+          created_at: '2026-12-04T10:00:05Z',
+          content: 'Created At: 2026-12-04T10:00:05Z\nCompleted At: 2026-12-04T10:00:05Z\nCanceled by user',
+        }),
+      ].join('\n'),
+      'trace',
+    );
+    expect(canceled.tools[0]?.status).toBe('failed');
+    expect(canceled.consecutiveToolFailures).toBe(1);
+    expect(canceled.activity[0]?.failed).toBe(true);
   });
 });
 
@@ -343,12 +499,30 @@ describe('AntigravityReader', () => {
       JSON.stringify({ step_index: 0, type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-04T17:58:10Z', model: 'gemini-2.5-flash-low', input_tokens: 500, cache_read_tokens: 0, output_tokens: 80 }),
     );
 
-    // IDE brain fallback directory (not in SQLite DB).
+    // IDE brain fallback directory (not in SQLite DB), plus a nested IDE subagent dir and non-session noise dirs.
+    const ideSubId = '55555555-5555-4555-8555-555555555555';
     const fallbackDir = path.join(ideDir, 'brain', ideFallbackId);
-    fs.mkdirSync(fallbackDir, { recursive: true });
+    fs.mkdirSync(path.join(fallbackDir, '.system_generated', 'subagents'), { recursive: true });
     fs.writeFileSync(path.join(fallbackDir, 'task.md.metadata.json'), JSON.stringify({ summary: 'Desktop IDE task' }));
+    fs.writeFileSync(
+      path.join(fallbackDir, '.system_generated', 'subagents', `${ideSubId}.json`),
+      JSON.stringify({ conversationId: ideSubId, subagentDescriptor: { typeName: 'research', role: 'IDE Helper' }, state: 'SUBAGENT_STATE_ALIVE' }),
+    );
+    const ideSubLog = path.join(ideDir, 'brain', ideSubId, '.system_generated', 'logs', 'transcript.jsonl');
+    fs.mkdirSync(path.dirname(ideSubLog), { recursive: true });
+    fs.writeFileSync(
+      ideSubLog,
+      JSON.stringify({ step_index: 0, type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-04T18:00:08Z', model: 'gemini-2.5-flash-low', input_tokens: 100, output_tokens: 20 }),
+    );
+    // Noise dirs under ideDir/brain that must be ignored.
+    for (const noise of ['.hidden', 'tempmediaStorage', 'scratch-notes']) {
+      const noiseDir = path.join(ideDir, 'brain', noise);
+      fs.mkdirSync(noiseDir, { recursive: true });
+      fs.writeFileSync(path.join(noiseDir, 'file.txt'), 'not a session');
+    }
     const now = Date.parse('2026-12-04T18:00:10Z');
     fs.utimesSync(fallbackDir, now / 1000, now / 1000);
+    fs.utimesSync(path.join(ideDir, 'brain', ideSubId), now / 1000, now / 1000);
 
     // Poly chat referencing rootId.
     const polyChat = path.join(polyDir, 'chats', 'chat-1.jsonl');
@@ -370,7 +544,8 @@ describe('AntigravityReader', () => {
     expect(rootSnap.active).toBe(true);
     expect(rootSnap.subagents).toHaveLength(1);
     expect(rootSnap.subagents[0]?.descriptor?.role).toBe('Schema Explorer');
-    expect(rootSnap.subagents[0]?.transcript?.model).toBe('gemini-2.5-flash-low');
+    expect(rootSnap.subagents[0]?.transcript?.model).toBe('gemini-2.5-flash');
+    expect(rootSnap.subagents[0]?.transcript?.effort).toBe('low');
 
     const ideDbSnap = firstPass.find((s) => s.summary.conversationId === ideDbId)!;
     expect(ideDbSnap.surface).toBe('ide');
@@ -379,13 +554,40 @@ describe('AntigravityReader', () => {
     expect(fallbackSnap.surface).toBe('ide');
     expect(fallbackSnap.summary.title).toBe('Desktop IDE task');
     expect(fallbackSnap.summary.fromIdeFallback).toBe(true);
+    expect(fallbackSnap.subagents.map((s) => s.id)).toEqual([ideSubId]);
+    expect(fallbackSnap.subagents[0]?.descriptor?.role).toBe('IDE Helper');
 
     // Second pass reuses the exact same cached ParsedTranscript object reference when mtime + size are unchanged.
     const secondPass = reader.readSessions(now - 300_000, [], now - 300_000, now + 1000);
     const secondRoot = secondPass.find((s) => s.summary.conversationId === rootId)!;
     expect(secondRoot.transcript).toBe(rootSnap.transcript);
-    expect(reader.transcriptCacheSize).toBe(2);
+    expect(reader.transcriptCacheSize).toBe(3);
 
+    reader.reset();
+  });
+
+  it('closes SQLite atomically if schema is incomplete on openDb and recovers once initialized', () => {
+    const tmp = makeTmp();
+    const cliDir = path.join(tmp, 'antigravity-cli');
+    const dbPath = path.join(cliDir, 'conversation_summaries.db');
+    fs.mkdirSync(cliDir, { recursive: true });
+    // Empty SQLite file with no conversation_summaries table yet.
+    const emptyDb = new SqliteDatabase(dbPath);
+    emptyDb.close();
+
+    const reader = new AntigravityReader({
+      cliDir,
+      ideDir: path.join(tmp, 'missing-ide'),
+      polyDir: path.join(tmp, 'missing-poly'),
+      capture: 'trace',
+    });
+    const now = Date.parse('2026-12-04T18:00:00Z');
+    expect(() => reader.readSessions(now - 60_000, [], now - 60_000, now)).toThrow();
+
+    // Now initialize the schema; the next pass opens cleanly without needing reset().
+    const initialized = createSummaryDb(dbPath);
+    initialized.close();
+    expect(reader.readSessions(now - 60_000, [], now - 60_000, now)).toEqual([]);
     reader.reset();
   });
 });

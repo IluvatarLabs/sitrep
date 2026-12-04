@@ -24,8 +24,8 @@ import {
   type TextPart,
   type ToolOutcome,
 } from '../../server/src/fleet/protocol.js';
-import { clip, countsByTool, excerpt, lastSegment, promptName, rawText, shortName, summarizeCall, type QueuedRow } from '../../codex-reporter/src/report.js';
-import { cleanPromptText, isShellTool, type ParsedTranscript, type SessionSnapshot, type SubagentSnapshot, type TranscriptToolCall } from './reader.js';
+import { clip, countsByTool, excerpt, lastSegment, promptName, rawText, shortName, type QueuedRow } from '../../codex-reporter/src/report.js';
+import { cleanPromptText, isShellTool, summarizeAntigravityCall, type ParsedTranscript, type SessionSnapshot, type SubagentSnapshot, type TranscriptToolCall } from './reader.js';
 
 export const PROVIDER = 'antigravity';
 export const REPORTER_NAME = reporterOf(PROVIDER);
@@ -122,7 +122,7 @@ function buildFailure(t: ParsedTranscript | null, now: number): Failure | null {
       class: f.status === 'denied' ? 'Blocked by permission' : 'Tool error',
       at: f.completedAt ?? f.startedAt ?? now,
       tool: clip(f.name, LIMITS.short),
-      call: summarizeCall(f.name, f.args),
+      call: summarizeAntigravityCall(f.name, f.args),
       exitCode: null,
       outputTail: f.error ? f.error.split('\n').slice(-LIMITS.outputLines).map((l) => clip(l, LIMITS.line)) : [],
       evidence: [clip(`${f.name} ended with status ERROR`, LIMITS.line)],
@@ -160,7 +160,8 @@ function mapSubagent(rootId: string, sub: SubagentSnapshot, sessionStartedAt: nu
     endedAt,
     context: contextOf(t),
     costUsdEst: null,
-    usageByModel: t ? t.usageByModel : [],
+    // Omit when transcript is missing so unknown stays "—" and resumed sessions never double-book spend.
+    ...(t !== null ? { usageByModel: t.usageByModel } : {}),
     skills: [],
     lastTool: t?.lastTool ? clip(t.lastTool, LIMITS.short) : null,
     toolCalls: t ? t.tools.length : 0,
@@ -312,7 +313,7 @@ function eventsForSession(snapshot: SessionSnapshot, agents: readonly AgentRepor
 
   for (const agent of agents) {
     events.push({
-      id: clip(`${sid}:${agent.id}:spawn:${String(agent.startedAt)}`, LIMITS.id),
+      id: clip(`${sid}:${agent.id}:spawn`, LIMITS.id),
       t: agent.startedAt,
       kind: 'spawn',
       agentId: agent.id,
@@ -370,10 +371,13 @@ export function mapSession(snapshot: SessionSnapshot, meta: MapMeta): MappedSess
     (summary.cwd ? shortName(lastSegment(summary.cwd), 80) : '') ||
     'Antigravity session';
 
-  const totalUsage = mergeUsage([
-    transcript ? transcript.usageByModel : [],
-    ...subagents.map((s) => (s.transcript ? s.transcript.usageByModel : [])),
-  ]);
+  const hasUsage = transcript !== null || subagents.some((s) => s.transcript !== null);
+  const totalUsage = hasUsage
+    ? mergeUsage([
+        transcript ? transcript.usageByModel : [],
+        ...subagents.map((s) => (s.transcript ? s.transcript.usageByModel : [])),
+      ])
+    : null;
 
   const watchedMain = meta.activityFeed && meta.watched.includes(MAIN_LOOP);
   const countsMap = new Map(Object.entries(transcript?.toolCounts ?? {}));
@@ -404,7 +408,8 @@ export function mapSession(snapshot: SessionSnapshot, meta: MapMeta): MappedSess
     effort: transcript?.effort ?? null,
     context: contextOf(transcript),
     costUsd: null,
-    usageByModel: totalUsage,
+    // Omit until at least one transcript has been read so unknown stays "—" and resumed sessions never double-book spend.
+    ...(totalUsage !== null ? { usageByModel: totalUsage } : {}),
     rateLimits: [],
     blowouts: transcript ? transcript.blowouts.length : null,
     toolFailures: transcript ? transcript.consecutiveToolFailures : null,

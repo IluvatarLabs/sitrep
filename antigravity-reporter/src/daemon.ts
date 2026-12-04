@@ -22,14 +22,17 @@ export const VERSION = manifest.version;
 const TICK_MS = 1000;
 const HEARTBEAT_MS = 5000;
 const GIT_POLL_MS = 10_000;
+/** Upper bounds for per-session dedupe caches; older entries drop out of the tail window once exceeded. */
+const MAX_QUEUED_EVENTS = 2_000;
+const MAX_QUEUED_ROWS = 10_000;
 
 interface ReportedSession {
   transport: Transport;
   /** Last accepted report body without `sentAt` and `events`, to avoid redundant posts between heartbeats. */
   sent: string | null;
-  /** Event ids already handed to transport (bounded to prevent unbounded growth). */
+  /** Event ids already handed to transport (bounded to MAX_QUEUED_EVENTS). */
   queuedEvents: Set<string>;
-  /** Row id -> serialized fingerprint of rows already queued, so updated rows (e.g. a closed turn) are re-queued once. */
+  /** Row id -> serialized fingerprint of rows already queued (bounded to MAX_QUEUED_ROWS), so updated rows are re-queued once. */
   queuedRows: Map<string, string>;
   /** Earliest timestamp for queueing historical rows on first observation of a session. */
   rowWindowSince: number;
@@ -153,8 +156,9 @@ export class AntigravityDaemon {
     });
 
     if (this.cfg.capture !== 'off') {
+      const tailRows = mapped.rows.length > MAX_QUEUED_ROWS ? mapped.rows.slice(-MAX_QUEUED_ROWS) : mapped.rows;
       const freshRows: QueuedRow[] = [];
-      for (const row of mapped.rows) {
+      for (const row of tailRows) {
         if (row.t0 < r.rowWindowSince) continue;
         const sig = rowSignature(row);
         if (r.queuedRows.get(row.id) === sig) continue;
@@ -162,12 +166,25 @@ export class AntigravityDaemon {
         freshRows.push(row);
       }
       if (freshRows.length > 0) r.transport.pushRows(freshRows);
+      if (r.queuedRows.size > MAX_QUEUED_ROWS) {
+        const retained = new Set(tailRows.map((row) => row.id));
+        for (const rowId of r.queuedRows.keys()) {
+          if (!retained.has(rowId)) r.queuedRows.delete(rowId);
+        }
+      }
     }
 
-    const freshEvents = mapped.events.filter((e) => !r.queuedEvents.has(e.id));
+    const tailEvents = mapped.events.length > MAX_QUEUED_EVENTS ? mapped.events.slice(-MAX_QUEUED_EVENTS) : mapped.events;
+    const freshEvents = tailEvents.filter((e) => !r.queuedEvents.has(e.id));
     if (freshEvents.length > 0) {
       r.transport.push(freshEvents);
       for (const e of freshEvents) r.queuedEvents.add(e.id);
+    }
+    if (r.queuedEvents.size > MAX_QUEUED_EVENTS) {
+      const retained = new Set(tailEvents.map((e) => e.id));
+      for (const eventId of r.queuedEvents) {
+        if (!retained.has(eventId)) r.queuedEvents.delete(eventId);
+      }
     }
 
     const report: Report = mapped.report;

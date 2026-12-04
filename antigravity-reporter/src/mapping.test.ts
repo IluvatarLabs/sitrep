@@ -144,26 +144,29 @@ describe('mapSession', () => {
     expect(checked.report.provider).toBe('antigravity');
     expect(checked.report.reporter).toMatchObject({ name: 'antigravity-reporter', hostSurface: 'poly', engineVersion: '1.5.24' });
     expect(checked.report.session.status).toBe('running');
-    expect(checked.report.session.model).toBe('gemini-2.5-pro-xhigh');
+    expect(checked.report.session.model).toBe('gemini-2.5-pro');
     expect(checked.report.session.effort).toBe('xhigh');
     expect(checked.report.session.plan?.source).toBe('antigravity-plan');
     expect(checked.report.session.activity?.length).toBeGreaterThan(0);
 
-    // Session usageByModel aggregates BOTH root (pro) and subagent (flash).
-    expect(checked.report.session.usageByModel).toHaveLength(2);
+    // Session usageByModel aggregates BOTH root (pro) and subagent (flash) with stripped effort suffixes.
+    expect(checked.report.session.usageByModel?.map((u) => u.model).sort()).toEqual(['gemini-2.5-flash', 'gemini-2.5-pro']);
     expect(checked.report.agents).toHaveLength(1);
     expect(checked.report.agents[0]).toMatchObject({
       id: 'bbbb2222-2222-4222-8222-222222222222',
       parentId: null,
       type: 'research',
       name: 'Queue Researcher',
+      model: 'gemini-2.5-flash',
+      effort: 'low',
       status: 'done',
       toolFailures: 1,
     });
 
-    // Events include edit (for collision detection) and spawn.
+    // Events include edit (for collision detection) and deterministic spawn ID (without mutable startedAt).
     expect(checked.report.events.some((e) => e.kind === 'edit' && e.data?.path === '/home/dev/payments-api/src/queue.ts')).toBe(true);
-    expect(checked.report.events.some((e) => e.kind === 'spawn' && e.agentId === 'bbbb2222-2222-4222-8222-222222222222')).toBe(true);
+    const spawnEvt = checked.report.events.find((e) => e.kind === 'spawn');
+    expect(spawnEvt?.id).toBe('aaaa1111-1111-4111-8111-111111111111:bbbb2222-2222-4222-8222-222222222222:spawn');
 
     // Rows include turn, requests, and tool calls with errorHash on the failed subagent tool.
     expect(checked.report.rows?.some((r) => r.kind === 'turn' && r.agentId === null)).toBe(true);
@@ -202,6 +205,7 @@ describe('mapSession', () => {
     const idle = mapSession(mk({}, true), baseMeta());
     expect(idle.report.session.status).toBe('waiting');
     expect(idle.report.session.waitReason).toBe('idle');
+    expect(idle.report.session.usageByModel).toBeUndefined();
     expect(validateReport(idle.report).ok).toBe(true);
 
     const inactive = mapSession(mk({}, false), baseMeta());
@@ -221,5 +225,96 @@ describe('mapSession', () => {
     const errored = mapSession(mk({}, true, errTranscript), baseMeta({ capture: 'trace' }));
     expect(errored.events.some((e) => e.kind === 'fail' && e.data?.category === 'resource_exhausted')).toBe(true);
     expect(validateReport({ ...errored.report, events: errored.events }).ok).toBe(true);
+  });
+
+  it('omits usageByModel when transcripts are missing and keeps spawn event IDs stable as startedAt shifts', () => {
+    const baseSub = (id: string, lastModifiedAt: number, transcript: SessionSnapshot['transcript'] = null) => ({
+      id,
+      parentId: 'dddd4444-4444-4444-8444-444444444444',
+      descriptor: {
+        conversationId: id,
+        typeName: 'research',
+        role: 'Explorer',
+        state: 'SUBAGENT_STATE_ALIVE',
+        spawnStepIndex: 1,
+        workspaceUris: ['file:///home/dev/repo'],
+      },
+      summary: {
+        conversationId: id,
+        title: '',
+        preview: '',
+        stepCount: 0,
+        lastModifiedAt,
+        workspaceUris: ['file:///home/dev/repo'],
+        cwd: '/home/dev/repo',
+        status: 'CASCADE_RUN_STATUS_RUNNING',
+        source: '',
+        projectId: '',
+        agentName: 'research',
+        parentConversationId: 'dddd4444-4444-4444-8444-444444444444',
+        nestingDepth: 1,
+        notFullyIdle: false,
+        killed: false,
+        lastUserInputAt: null,
+        appDataDir: 'antigravity-cli',
+        fromIdeFallback: false,
+      },
+      transcript,
+    });
+
+    const mkSnap = (subagents: SessionSnapshot['subagents']): SessionSnapshot => ({
+      summary: {
+        conversationId: 'dddd4444-4444-4444-8444-444444444444',
+        title: 'No transcript yet',
+        preview: '',
+        stepCount: 1,
+        lastModifiedAt: NOW - 5_000,
+        workspaceUris: ['file:///home/dev/repo'],
+        cwd: '/home/dev/repo',
+        status: 'CASCADE_RUN_STATUS_RUNNING',
+        source: '',
+        projectId: '',
+        agentName: '',
+        parentConversationId: '',
+        nestingDepth: 0,
+        notFullyIdle: true,
+        killed: false,
+        lastUserInputAt: NOW - 10_000,
+        appDataDir: 'antigravity-cli',
+        fromIdeFallback: false,
+      },
+      active: true,
+      surface: 'terminal',
+      transcript: null,
+      subagents,
+    });
+
+    // Neither root nor subagent has a transcript -> usageByModel omitted on both session and agent.
+    const first = mapSession(mkSnap([baseSub('eeee5555-5555-4555-8555-555555555555', NOW - 4_000)]), baseMeta());
+    expect('usageByModel' in first.report.session).toBe(false);
+    expect('usageByModel' in (first.report.agents[0] ?? {})).toBe(false);
+    expect(validateReport({ ...first.report, events: first.events }).ok).toBe(true);
+
+    // Subagent's fallback startedAt shifts as DB lastModifiedAt updates -> spawn event ID stays identical.
+    const shifted = mapSession(mkSnap([baseSub('eeee5555-5555-4555-8555-555555555555', NOW - 1_000)]), baseMeta());
+    expect(shifted.events.find((e) => e.kind === 'spawn')?.id).toBe(first.events.find((e) => e.kind === 'spawn')?.id);
+
+    // Once a subagent has a transcript, session usageByModel is present while a transcript-less sibling still omits its own.
+    const subT = parseTranscript(
+      JSON.stringify({ step_index: 0, type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-04T18:04:55Z', model: 'gemini-2.5-flash-medium', input_tokens: 300, output_tokens: 50 }),
+      'trace',
+    );
+    const mixed = mapSession(
+      mkSnap([
+        baseSub('eeee5555-5555-4555-8555-555555555555', NOW - 1_000, subT),
+        baseSub('ffff6666-6666-4666-8666-666666666666', NOW - 500, null),
+      ]),
+      baseMeta(),
+    );
+    expect(mixed.report.session.usageByModel).toHaveLength(1);
+    expect(mixed.report.session.usageByModel?.[0]?.model).toBe('gemini-2.5-flash');
+    expect(mixed.report.agents.find((a) => a.id === 'eeee5555-5555-4555-8555-555555555555')?.usageByModel).toHaveLength(1);
+    expect('usageByModel' in (mixed.report.agents.find((a) => a.id === 'ffff6666-6666-4666-8666-666666666666') ?? {})).toBe(false);
+    expect(validateReport({ ...mixed.report, events: mixed.events }).ok).toBe(true);
   });
 });

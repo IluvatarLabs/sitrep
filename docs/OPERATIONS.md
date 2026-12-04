@@ -604,6 +604,9 @@ its default.
 | Codex machine | `~/.codex/config.toml`, Codex's plugin cache, `~/.codex/.hook-trust/` | The marketplace and plugin entries `codex plugin` wrote, and the trust the install wrote for our hooks |
 | OpenCode machine | `~/.config/systemd/user/sitrep-opencode-reporter.service`, or `~/Library/LaunchAgents/dev.sitrep.opencode-reporter.plist` | The service. Its log: `journalctl --user -u sitrep-opencode-reporter`, or `~/.sitrep/opencode-reporter.log`; each line starts with its UTC time |
 | OpenCode machine | `~/.sitrep/opencode-reporter-state.json` | What opencode-reporter keeps across restarts: the dashboard deliveries it acted on and each session's git base (0600) |
+| Antigravity machine | `~/.sitrep/antigravity-reporter.env` | Antigravity reporter settings with the admin secret (0600) |
+| Antigravity machine | `~/.config/systemd/user/sitrep-antigravity-reporter.service`, or `~/Library/LaunchAgents/dev.sitrep.antigravity-reporter.plist` | The service. Its log: `journalctl --user -u sitrep-antigravity-reporter`, or `~/.sitrep/antigravity-reporter.log`; each line starts with its UTC time |
+| Antigravity machine | `~/.sitrep/antigravity-reporter-state.json` | What antigravity-reporter keeps across restarts: each session's git base (0600) |
 | Pi machine | `~/.pi/agent/extensions/sitrep-reporter.ts` (under `$PI_CODING_AGENT_DIR` when set) | The extension file that loads the reporter from the clone (0644) |
 | Pi machine | `~/.sitrep/pi-reporter.env` | The Pi extension's settings with the admin secret (0600) |
 | Pi machine | `~/.sitrep/pi-reporter.log` | The Pi extension's log; each line starts with its UTC time |

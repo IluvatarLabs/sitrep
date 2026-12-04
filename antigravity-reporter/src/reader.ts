@@ -227,11 +227,38 @@ export function parseWorkspaceUris(raw: unknown): { uris: string[]; cwd: string 
   return { uris, cwd };
 }
 
+/** Splits an Antigravity model ID into base model (for LiteLLM pricing / ModelChip) and effort suffix (`gemini-2.5-pro-xhigh` -> `{ model: 'gemini-2.5-pro', effort: 'xhigh' }`). */
+export function splitModelEffort(raw: string | null): { model: string | null; effort: string | null } {
+  if (!raw) return { model: null, effort: null };
+  const trimmed = raw.trim();
+  if (!trimmed) return { model: null, effort: null };
+  const m = EFFORT_SUFFIX.exec(trimmed);
+  if (!m?.[1]) return { model: trimmed, effort: null };
+  const base = trimmed.slice(0, m.index);
+  return { model: base || trimmed, effort: m[1].toLowerCase() };
+}
+
 /** Extracts an effort level from a model ID suffix (`gemini-2.5-pro-xhigh` -> `xhigh`), else null. */
-export function effortFromModel(model: string | null): string | null {
-  if (!model) return null;
-  const m = EFFORT_SUFFIX.exec(model.trim());
-  return m?.[1] ? m[1].toLowerCase() : null;
+export const effortFromModel = (model: string | null): string | null => splitModelEffort(model).effort;
+
+/** Normalizes Antigravity's PascalCase tool args (`CommandLine`, `Path`, `TargetFile`) so `summarizeCall` picks the primary argument. */
+export function summarizeAntigravityCall(tool: string, args: Record<string, unknown>): string {
+  const normalized: Record<string, unknown> = { ...args };
+  if (normalized.command == null && args.CommandLine != null) normalized.command = args.CommandLine;
+  if (normalized.path == null) {
+    if (args.Path != null) normalized.path = args.Path;
+    else if (args.TargetFile != null) normalized.path = args.TargetFile;
+  }
+  return summarizeCall(tool, normalized);
+}
+
+/** Returns true for Antigravity SDK/hook system injections (`SYSTEM_SDK`, `SessionStart` hooks, or `<SYSTEM_MESSAGE>` boilerplate without a `[Message]` payload). */
+export function isSystemHookMessage(source: string, content: string | null): boolean {
+  if (source === 'SYSTEM_SDK') return true;
+  if (!content) return false;
+  if (/injected by a SessionStart hook/i.test(content)) return true;
+  if (/<SYSTEM_MESSAGE>/i.test(content) && !/\[Message\]/.test(content)) return true;
+  return false;
 }
 
 /** Unwraps Antigravity transcript tool_call args, where string/JSON values are often JSON-encoded strings. */
@@ -258,6 +285,7 @@ export function unwrapToolArgs(raw: unknown): Record<string, unknown> {
 /** Strips Antigravity's XML prompt wrappers (`<USER_REQUEST>`, `<poly-note>...</poly-note>`) for readable titles/excerpts. */
 export function cleanPromptText(raw: string): string {
   let s = raw.trim();
+  if (isSystemHookMessage('', s)) return '';
   s = s.replace(/^<USER_REQUEST>\s*/i, '').replace(/\s*<\/USER_REQUEST>$/i, '').trim();
   s = s.replace(/^<poly-note>[\s\S]*?<\/poly-note>\s*/i, '').trim();
   // Subagent initial message boilerplate: "[Message] ... content=<actual prompt>"
@@ -383,6 +411,7 @@ export function parseTranscript(content: string, capture: CaptureLevel): ParsedT
     }
 
     const stepIndex = typeof rec.step_index === 'number' && Number.isInteger(rec.step_index) ? rec.step_index : lineIdx;
+    const source = typeof rec.source === 'string' ? rec.source : '';
     const type = typeof rec.type === 'string' ? rec.type : '';
     const status = typeof rec.status === 'string' ? rec.status : '';
     const at: number = parseTimestamp(rec.created_at) ?? lastActivityAt ?? 0;
@@ -396,6 +425,7 @@ export function parseTranscript(content: string, capture: CaptureLevel): ParsedT
     const rawContent = typeof rec.content === 'string' ? rec.content : null;
 
     if (type === 'USER_INPUT') {
+      if (source === 'SYSTEM_SDK' || source === 'SYSTEM' || isSystemHookMessage(source, rawContent)) continue;
       pendingTools = [];
       runningGenericOpen = false;
       const cleaned = rawContent ? cleanPromptText(rawContent) : null;
@@ -405,7 +435,7 @@ export function parseTranscript(content: string, capture: CaptureLevel): ParsedT
     }
 
     if (type === 'SYSTEM_MESSAGE') {
-      if (rawContent && firstSystemPrompt === null) {
+      if (rawContent && firstSystemPrompt === null && !isSystemHookMessage(source, rawContent)) {
         const cleaned = cleanPromptText(rawContent);
         if (cleaned) firstSystemPrompt = cleaned;
       }
@@ -417,7 +447,8 @@ export function parseTranscript(content: string, capture: CaptureLevel): ParsedT
       const output = numOrZero(rec.output_tokens);
       const cacheRead = numOrZero(rec.cache_read_tokens);
       const cacheWrite = numOrZero(rec.cache_write_tokens);
-      const stepModel: string | null = typeof rec.model === 'string' && rec.model.trim() ? rec.model.trim() : model;
+      const rawStepModel = typeof rec.model === 'string' && rec.model.trim() ? rec.model.trim() : null;
+      const stepModel: string | null = rawStepModel ? splitModelEffort(rawStepModel).model : model;
       if (stepModel) addUsage(stepModel, input, output, cacheRead, cacheWrite);
       const tokensBefore = input + cacheRead > 0 ? input + cacheRead : contextTokens;
       blowouts.push({ stepIndex, at, tokensBefore, tokensAfter: null });
@@ -428,10 +459,13 @@ export function parseTranscript(content: string, capture: CaptureLevel): ParsedT
       // Starting a new model response means any previous batch of tool calls is no longer open.
       pendingTools = [];
       runningGenericOpen = false;
-      const stepModel: string | null = typeof rec.model === 'string' && rec.model.trim() ? rec.model.trim() : model;
+      const rawStepModel = typeof rec.model === 'string' && rec.model.trim() ? rec.model.trim() : null;
+      const split: { model: string | null; effort: string | null } = rawStepModel ? splitModelEffort(rawStepModel) : { model, effort };
+      const stepModel: string | null = split.model;
+      const stepEffort: string | null = rawStepModel ? split.effort : effort;
       if (stepModel) {
         model = stepModel;
-        effort = effortFromModel(stepModel) ?? effort;
+        effort = stepEffort;
       }
       const input = numOrZero(rec.input_tokens);
       const output = numOrZero(rec.output_tokens);
@@ -448,7 +482,7 @@ export function parseTranscript(content: string, capture: CaptureLevel): ParsedT
         stepIndex,
         at,
         model: stepModel,
-        effort: effortFromModel(stepModel),
+        effort: stepEffort,
         input,
         output,
         cacheRead,
@@ -495,12 +529,12 @@ export function parseTranscript(content: string, capture: CaptureLevel): ParsedT
           at,
           kind: 'tool',
           id: `${String(stepIndex)}:${String(i)}`,
-          text: summarizeCall(name, args),
+          text: summarizeAntigravityCall(name, args),
         };
-        if (isShellTool(name) && typeof args.CommandLine === 'string' && args.CommandLine.trim()) {
-          const cmd = args.CommandLine;
-          act.command = clip(cmd, 20_000);
-          if (cmd.length > 20_000) act.commandCut = true;
+        const shellCmd = typeof args.CommandLine === 'string' ? args.CommandLine : typeof args.command === 'string' ? args.command : '';
+        if (isShellTool(name) && shellCmd.trim()) {
+          act.command = clip(shellCmd, 20_000);
+          if (shellCmd.length > 20_000) act.commandCut = true;
         }
         pushActivity(act);
         pendingTools.push({ plannerStep: stepIndex, index: i, name, args, argsJson, startedAt: at, activityEntry: act });
@@ -514,15 +548,15 @@ export function parseTranscript(content: string, capture: CaptureLevel): ParsedT
       const completedAt = status === 'RUNNING' ? null : (completedAtOf(rawContent) ?? (at > 0 ? at : null));
       if (completedAt && (lastActivityAt === null || completedAt > lastActivityAt)) lastActivityAt = completedAt;
 
+      // Stay open when any sibling parallel tool is still RUNNING; only a new PLANNER_RESPONSE or USER_INPUT clears it.
       if (status === 'RUNNING') runningGenericOpen = true;
-      else if (pendingTools.length === 0) runningGenericOpen = false;
 
       if (!next) continue;
 
       const toolStatus: TranscriptToolCall['status'] =
         status === 'RUNNING'
           ? 'running'
-          : status === 'ERROR'
+          : status === 'ERROR' || status === 'CANCELED'
             ? /denied permission|user denied/i.test(errText ?? rawContent ?? '')
               ? 'denied'
               : 'failed'
@@ -549,7 +583,15 @@ export function parseTranscript(content: string, capture: CaptureLevel): ParsedT
         startedAt: next.startedAt || at,
         completedAt,
         status: toolStatus,
-        error: errText ?? (toolStatus === 'failed' || toolStatus === 'denied' ? (rawContent ? stripStepHeader(rawContent).trim().slice(0, 400) : 'tool failed') : null),
+        error:
+          errText ??
+          (toolStatus === 'failed' || toolStatus === 'denied'
+            ? rawContent
+              ? stripStepHeader(rawContent).trim().slice(0, 400)
+              : status === 'CANCELED'
+                ? 'tool canceled'
+                : 'tool failed'
+            : null),
         output: capture === 'full' && rawContent ? rawText(stripStepHeader(rawContent)) : null,
       };
       tools.push(callRecord);
@@ -739,12 +781,26 @@ export class AntigravityReader {
   private openDb(): DatabaseSync | null {
     if (this.db) return this.db;
     if (!fs.existsSync(this.dbPath)) return null;
-    this.db = new SqliteDatabase(this.dbPath, { readOnly: true });
-    this.stmtSummaries = this.db.prepare(SELECT_SUMMARIES);
-    const tbl = this.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='conversation_parents'").get();
-    this.hasParentsTable = Boolean(tbl);
-    if (this.hasParentsTable) this.stmtParents = this.db.prepare(SELECT_PARENTS);
-    return this.db;
+    const db = new SqliteDatabase(this.dbPath, { readOnly: true });
+    try {
+      db.exec('PRAGMA busy_timeout = 1000');
+      const stmtSummaries = db.prepare(SELECT_SUMMARIES);
+      const tbl = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='conversation_parents'").get();
+      const hasParentsTable = Boolean(tbl);
+      const stmtParents = hasParentsTable ? db.prepare(SELECT_PARENTS) : null;
+      this.db = db;
+      this.stmtSummaries = stmtSummaries;
+      this.hasParentsTable = hasParentsTable;
+      this.stmtParents = stmtParents;
+      return db;
+    } catch (err) {
+      try {
+        db.close();
+      } catch {
+        // ignore close failure after partial open
+      }
+      throw err;
+    }
   }
 
   /** Reads every row from conversation_summaries.db, or empty when the DB does not exist yet. */
@@ -799,27 +855,59 @@ export class AntigravityReader {
     } catch {
       return [];
     }
-    const out: SummaryRow[] = [];
+
+    const childIds = new Set<string>();
+    const candidates: { id: string; dirPath: string; hasSystemGenerated: boolean; metadataFiles: string[] }[] = [];
+
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
       const id = entry.name;
-      if (existingIds.has(id)) continue;
+      if (id.startsWith('.') || id === 'tempmediaStorage') continue;
       const dirPath = path.join(brainDir, id);
+      let children: string[];
+      try {
+        children = fs.readdirSync(dirPath);
+      } catch {
+        continue;
+      }
+      const hasSystemGenerated = children.includes('.system_generated');
+      const metadataFiles = children.filter((name) => name.endsWith('.metadata.json'));
+      if (!hasSystemGenerated && metadataFiles.length === 0) continue;
+
+      if (hasSystemGenerated) {
+        const subDir = path.join(dirPath, '.system_generated', 'subagents');
+        for (const desc of this.readSubagentDescriptorsInDir(subDir)) {
+          if (desc.conversationId && desc.conversationId !== id) childIds.add(desc.conversationId);
+        }
+      }
+      if (!existingIds.has(id)) {
+        candidates.push({ id, dirPath, hasSystemGenerated, metadataFiles });
+      }
+    }
+
+    const out: SummaryRow[] = [];
+    for (const { id, dirPath, hasSystemGenerated, metadataFiles } of candidates) {
+      if (childIds.has(id)) continue;
       const transcriptPath = path.join(dirPath, '.system_generated', 'logs', 'transcript.jsonl');
       let mtimeMs = 0;
       try {
         mtimeMs = fs.statSync(dirPath).mtimeMs;
-        if (fs.existsSync(transcriptPath)) mtimeMs = Math.max(mtimeMs, fs.statSync(transcriptPath).mtimeMs);
+        if (hasSystemGenerated && fs.existsSync(transcriptPath)) {
+          mtimeMs = Math.max(mtimeMs, fs.statSync(transcriptPath).mtimeMs);
+        }
       } catch {
         continue;
       }
       if (mtimeMs < since && !followed.has(id)) continue;
 
       let title = '';
-      for (const metaFile of ['task.md.metadata.json', 'implementation_plan.md.metadata.json']) {
+      const orderedMeta = [
+        ...['task.md.metadata.json', 'implementation_plan.md.metadata.json'].filter((f) => metadataFiles.includes(f)),
+        ...metadataFiles.filter((f) => f !== 'task.md.metadata.json' && f !== 'implementation_plan.md.metadata.json').sort(),
+      ];
+      for (const metaFile of orderedMeta) {
         const metaPath = path.join(dirPath, metaFile);
         try {
-          if (!fs.existsSync(metaPath)) continue;
           const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as { summary?: unknown; title?: unknown };
           if (typeof meta.title === 'string' && meta.title.trim()) {
             title = meta.title.trim();
@@ -892,6 +980,58 @@ export class AntigravityReader {
     return null;
   }
 
+  /** Reads every `.json` subagent descriptor in one directory, cached by mtimeMs + size. */
+  private readSubagentDescriptorsInDir(dir: string): SubagentDescriptor[] {
+    let files: string[];
+    try {
+      files = fs.readdirSync(dir).filter((f) => f.endsWith('.json'));
+    } catch {
+      return [];
+    }
+    const out: SubagentDescriptor[] = [];
+    for (const file of files) {
+      const full = path.join(dir, file);
+      let stat: fs.Stats;
+      try {
+        stat = fs.statSync(full);
+      } catch {
+        continue;
+      }
+      let desc: SubagentDescriptor | null;
+      const cached = this.subagentCache.get(full);
+      if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+        desc = cached.descriptor;
+      } else {
+        desc = null;
+        try {
+          const raw = JSON.parse(fs.readFileSync(full, 'utf8')) as Record<string, unknown>;
+          const cid = str(raw.conversationId) || file.replace(/\.json$/, '');
+          const d = (raw.subagentDescriptor && typeof raw.subagentDescriptor === 'object' ? raw.subagentDescriptor : {}) as Record<string, unknown>;
+          const { uris } = parseWorkspaceUris(raw.workspaceUris);
+          if (cid) {
+            desc = {
+              conversationId: cid,
+              typeName: str(d.typeName) || 'subagent',
+              role: str(d.role),
+              state: str(raw.state),
+              spawnStepIndex: typeof raw.spawnStepIndex === 'number' && Number.isFinite(raw.spawnStepIndex) ? raw.spawnStepIndex : null,
+              workspaceUris: uris,
+            };
+          }
+        } catch {
+          desc = null;
+        }
+        this.subagentCache.set(full, { mtimeMs: stat.mtimeMs, size: stat.size, descriptor: desc });
+        if (this.subagentCache.size > 1000) {
+          const oldest = this.subagentCache.keys().next().value;
+          if (oldest !== undefined) this.subagentCache.delete(oldest);
+        }
+      }
+      if (desc) out.push(desc);
+    }
+    return out;
+  }
+
   /** Reads `.system_generated/subagents/*.json` under a conversation's brain dir, cached by mtimeMs + size. */
   private readSubagentDescriptors(parentId: string, appDataDir: string): SubagentDescriptor[] {
     const dirs =
@@ -902,51 +1042,8 @@ export class AntigravityReader {
     const out: SubagentDescriptor[] = [];
     const seen = new Set<string>();
     for (const dir of dirs) {
-      let files: string[];
-      try {
-        files = fs.readdirSync(dir).filter((f) => f.endsWith('.json'));
-      } catch {
-        continue;
-      }
-      for (const file of files) {
-        const full = path.join(dir, file);
-        let stat: fs.Stats;
-        try {
-          stat = fs.statSync(full);
-        } catch {
-          continue;
-        }
-        let desc: SubagentDescriptor | null;
-        const cached = this.subagentCache.get(full);
-        if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
-          desc = cached.descriptor;
-        } else {
-          desc = null;
-          try {
-            const raw = JSON.parse(fs.readFileSync(full, 'utf8')) as Record<string, unknown>;
-            const cid = str(raw.conversationId) || file.replace(/\.json$/, '');
-            const d = (raw.subagentDescriptor && typeof raw.subagentDescriptor === 'object' ? raw.subagentDescriptor : {}) as Record<string, unknown>;
-            const { uris } = parseWorkspaceUris(raw.workspaceUris);
-            if (cid) {
-              desc = {
-                conversationId: cid,
-                typeName: str(d.typeName) || 'subagent',
-                role: str(d.role),
-                state: str(raw.state),
-                spawnStepIndex: typeof raw.spawnStepIndex === 'number' && Number.isFinite(raw.spawnStepIndex) ? raw.spawnStepIndex : null,
-                workspaceUris: uris,
-              };
-            }
-          } catch {
-            desc = null;
-          }
-          this.subagentCache.set(full, { mtimeMs: stat.mtimeMs, size: stat.size, descriptor: desc });
-          if (this.subagentCache.size > 1000) {
-            const oldest = this.subagentCache.keys().next().value;
-            if (oldest !== undefined) this.subagentCache.delete(oldest);
-          }
-        }
-        if (desc && !seen.has(desc.conversationId)) {
+      for (const desc of this.readSubagentDescriptorsInDir(dir)) {
+        if (!seen.has(desc.conversationId)) {
           seen.add(desc.conversationId);
           out.push(desc);
         }
