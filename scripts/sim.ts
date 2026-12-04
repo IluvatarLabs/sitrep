@@ -291,6 +291,14 @@ const FAILS: Record<Provider, FailSpec[]> = {
     { class: 'Tool error', tool: 'Shell', call: 'cargo test -p consumer', exitCode: 101,
       outputTail: ['test batch::bounds_in_flight ... FAILED', 'thread panicked at batch.rs:88: in-flight 513 > 512'], evidence: ['exit code 101 from a command item'] },
   ],
+  antigravity: [
+    { class: 'Tool error', tool: 'run_command', call: 'run_command npm test', exitCode: null,
+      outputTail: ['Encountered error in step execution: test suite failed'], evidence: ['step ended with status ERROR'] },
+    { class: 'Blocked by permission', tool: 'run_command', call: 'run_command rm -rf dist', exitCode: null,
+      outputTail: ['permission check failed: user denied permission to run command'], evidence: ['permission denied'] },
+    { class: 'Model API error', tool: 'model request', call: 'planner response failed', exitCode: null,
+      outputTail: ['model request failed: resource_exhausted'], evidence: ['planner step ended with status ERROR'] },
+  ],
 };
 
 /** The validator takes at most 200 agents per report; stay under it. */
@@ -326,11 +334,13 @@ function callInput(tool: string, rng: Rng): string {
 const TOOLS: Record<Provider, string[]> = {
   claude: ['Read', 'Grep', 'Edit', 'Bash', 'Glob', 'Read', 'Write'],
   codex: ['exec_command', 'exec_command', 'apply_patch', 'exec_command', 'update_plan', 'apply_patch'],
+  antigravity: ['read_file', 'run_command', 'edit_file', 'write_file', 'update_steps'],
 };
 /** The tools a main loop picks from: mostly launching agents and keeping its plan, with fewer edits than its agents make. */
 const LOOP_TOOLS: Record<Provider, string[]> = {
   claude: ['Agent', 'Read', 'TaskUpdate', 'Bash', 'Edit', 'Read', 'Agent'],
   codex: ['exec_command', 'spawn_agent', 'update_plan', 'apply_patch', 'exec_command', 'wait'],
+  antigravity: ['invoke_subagent', 'read_file', 'update_steps', 'run_command', 'edit_file'],
 };
 /** Tools whose calls edit a file and so go out as `edit` events. */
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'apply_patch']);
@@ -352,6 +362,7 @@ const NICKNAMES = ['Hopper', 'Lovelace', 'Turing', 'Noether', 'Ramanujan', 'Curi
 const API_FAILURES: Record<Provider, string[]> = {
   claude: ['rate_limit', 'overloaded'],
   codex: ['usage_limit_exceeded', 'server_overloaded', 'internal_server_error'],
+  antigravity: ['resource_exhausted', 'unavailable'],
 };
 
 /** What a watched loop does, one entry a second, in turn. One line shows the redaction the reporters do. */
@@ -372,6 +383,14 @@ const FEED_SCRIPT: Record<Provider, [ActivityEntry['kind'], string][]> = {
     ['tool', 'Bash pnpm test --filter settlement'],
     ['tool', 'update_plan 2 of 3 steps done'],
     ['text', 'Tests pass. Updating the plan.'],
+  ],
+  antigravity: [
+    ['tool', 'read_file src/retry.ts'],
+    ['text', 'Inspecting the retry loop and adding bounded jittered backoff.'],
+    ['tool', 'edit_file src/retry.ts'],
+    ['tool', 'run_command npm test'],
+    ['tool', 'update_steps 2 of 3 steps done'],
+    ['text', 'All tests pass.'],
   ],
 };
 

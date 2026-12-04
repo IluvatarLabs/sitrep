@@ -1,0 +1,101 @@
+{
+  "v": 1,
+  "sentAt": 1791651600000,
+  "provider": "antigravity",
+  "reporter": { "name": "antigravity-reporter", "version": "0.5.2", "engineVersion": "1.5.24", "hostSurface": "terminal" },
+  "machine": { "name": "devbox-02", "id": "8d52f0b3e16c", "os": "macOS 26.1" },
+  "session": {
+    "id": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+    "name": "Refactor payment retries",
+    "status": "running",
+    "waitReason": null,
+    "waitNote": null,
+    "endReason": null,
+    "resumeId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+    "startedAt": 1791649800000,
+    "cwd": "/home/dev/payments-api",
+    "projectRoot": "/home/dev/payments-api",
+    "repoName": "acme/payments-api",
+    "git": { "branch": "feat/retry-backoff", "detached": false, "isWorktree": false, "worktreePath": null, "ahead": 1, "behind": 0, "dirty": 2, "commit": "4a3b2c1d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b" },
+    "model": "gemini-2.5-pro",
+    "effort": "high",
+    "context": { "tokens": 64000, "window": null, "percent": null },
+    "costUsd": null,
+    "usageByModel": [
+      { "model": "gemini-2.5-pro", "tier": "std", "tokens": { "input": 120000, "output": 18000, "cacheRead": 340000, "cacheWrite": 0, "cacheWrite1h": 0 } }
+    ],
+    "rateLimits": [],
+    "blowouts": 0,
+    "toolFailures": 0,
+    "plan": {
+      "title": null,
+      "source": "antigravity-plan",
+      "steps": [
+        { "id": "step-1", "text": "Inspect retry handler", "state": "done", "activeText": null, "ownerAgentId": null, "ownerLabel": null },
+        { "id": "step-2", "text": "Add jittered backoff and tests", "state": "active", "activeText": null, "ownerAgentId": null, "ownerLabel": null }
+      ]
+    },
+    "loop": {
+      "skills": [],
+      "lastTool": "run_command",
+      "toolCalls": 12,
+      "toolCounts": { "read_file": 6, "edit_file": 3, "run_command": 3 },
+      "steps": { "done": 6, "total": null }
+    },
+    "files": {
+      "files": [
+        { "path": "src/retry.ts", "status": "modified", "added": 28, "removed": 7, "from": null }
+      ],
+      "total": 1,
+      "added": 28,
+      "removed": 7,
+      "since": "start"
+    },
+    "attached": null,
+    "activityFeed": true,
+    "respond": { "level": "off", "accepts": [], "limits": ["observe-only"] },
+    "lastActivityAt": 1791651590000,
+    "toolOpen": false
+  },
+  "agents": [
+    {
+      "id": "f0e1d2c3-b4a5-4968-8776-655443322110",
+      "parentId": null,
+      "kind": "subagent",
+      "type": "research",
+      "name": "Codebase Researcher",
+      "description": "Codebase Researcher",
+      "model": "gemini-2.5-pro",
+      "effort": "high",
+      "effortSource": "observed",
+      "status": "done",
+      "startedAt": 1791650100000,
+      "endedAt": 1791650900000,
+      "context": { "tokens": 22000, "window": null, "percent": null },
+      "costUsdEst": null,
+      "usageByModel": [
+        { "model": "gemini-2.5-pro", "tier": "std", "tokens": { "input": 32000, "output": 4500, "cacheRead": 80000, "cacheWrite": 0, "cacheWrite1h": 0 } }
+      ],
+      "skills": [],
+      "lastTool": "read_file",
+      "toolCalls": 4,
+      "toolCounts": { "read_file": 4 },
+      "blowouts": 0,
+      "toolFailures": 0,
+      "steps": { "done": 3, "total": null },
+      "promptExcerpt": "Find all retry callers in the payment service.",
+      "answerExcerpt": "Found 3 retry callers in src/retry.ts and src/worker.ts.",
+      "failure": null,
+      "lastActivityAt": 1791650900000,
+      "toolOpen": false
+    }
+  ],
+  "events": [
+    { "id": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d:main:edit:1791651300000:1", "t": 1791651300000, "kind": "edit", "agentId": null, "text": "edited retry.ts", "data": { "path": "/home/dev/payments-api/src/retry.ts" } }
+  ],
+  "rows": [
+    { "id": "turn:0", "kind": "turn", "agentId": null, "t0": 1791649800000, "t1": null, "end": null },
+    { "id": "req:1", "kind": "request", "agentId": null, "t0": 1791649805000, "t1": null, "model": "gemini-2.5-pro", "effort": "high", "tokens": { "input": 18000, "output": 2400, "cacheRead": 0, "cacheWrite": 0 }, "stop": null },
+    { "id": "tool:1:0", "kind": "tool", "agentId": null, "t0": 1791649806000, "t1": 1791649807000, "tool": "read_file", "outcome": "ok", "exit": null, "callHash": "451dfa5d", "errorHash": null }
+  ]
+}

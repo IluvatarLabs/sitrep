@@ -31,13 +31,16 @@ function offWords(edge: "off" | "cant", reason: CantReason, machine: string, app
     case "outdated": {
       // The Update command's installer runs `claude plugin update`, which asks for a restart ("Restart to apply changes"); a
       // resumed session loads the new plugin whichever copy its build reads.
-      const restart = provider === "claude" ? `restart (resume) that ${app} session` : "restart codex-reporter";
+      const restart = provider === "claude" ? `restart (resume) that ${app} session` : `restart ${provider}-reporter`;
       return { head: "Answer in its terminal", why: `Its reporter is older than the server supports: an answer from here never reaches it, and a message's result never comes back. Run the Update command Machines gives for ${machine}, then ${restart}.` };
     }
     case "desktop-app":
       return { head: "Answer in the Codex app", why: "A Codex desktop-app local project runs in the app's own app-server, so only the app can answer it." };
     case "observe-only": {
       const there = appOf(surface);
+      if (provider === "antigravity") {
+        return { head: `Answer in ${there ?? app}`, why: `The dashboard observes ${app} sessions; it does not answer them.` };
+      }
       if (there) return { head: `Answer in ${there}`, why: `It runs in ${there}'s own Codex app-server, outside ${machine}'s Codex daemon, so only ${there} can answer it.` };
       return { head: "Answer in its terminal", why: `It runs outside ${machine}'s Codex daemon (a desktop-app local project, an excluded CLI run, or codex exec).` };
     }

@@ -30,7 +30,7 @@ export const MACHINE_HEADER = 'X-Sitrep-Machine';
 export const sessionKey = (nativeId: string, machineId: string): string => `${nativeId}@${machineId}`;
 
 /**
- * The coding agent (harness) a session runs in, by name: any name PROVIDER_NAME matches, such as `hermes`. The two the
+ * The coding agent (harness) a session runs in, by name: any name PROVIDER_NAME matches, such as `hermes`. Those the
  * dashboard has behaviour of its own for are `Provider`; every other name takes the generic path: no resume command, and its
  * model's family by model id. Every harness's cost is its usage priced, booked the same way. The UI shows it with a generic logo
  * and its name.
@@ -40,15 +40,15 @@ export type ProviderName = string;
 export const PROVIDER_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 
 /** The providers with behaviour of their own. */
-export type Provider = 'claude' | 'codex';
-export const PROVIDERS: readonly Provider[] = ['claude', 'codex'];
+export type Provider = 'claude' | 'codex' | 'antigravity';
+export const PROVIDERS: readonly Provider[] = ['claude', 'codex', 'antigravity'];
 export const isKnownProvider = (p: ProviderName): p is Provider => (PROVIDERS as readonly string[]).includes(p);
 
 /**
  * The reporter that produces a provider's reports is always named `<provider>-reporter` (`reporterOf`), and each the server knows
  * has its own supported version range (compat.ts); one it has no range for is accepted, its compatibility unknown.
  */
-export type ReporterName = 'claude-reporter' | 'codex-reporter';
+export type ReporterName = 'claude-reporter' | 'codex-reporter' | 'antigravity-reporter';
 export const reporterOf = (provider: ProviderName): string => `${provider}-reporter`;
 
 /** The orchestrator's own loop key in `watch` and the activity route. Agent ids never start with `@`. */
@@ -195,10 +195,10 @@ export interface PlanStep {
 
 /**
  * Where a plan came from: Claude Code's task tools (`TaskCreate`, `TodoWrite`), the Claude reporter's own plan tool
- * (`reporter_plan`), or Codex's latest `update_plan` call (`codex-plan`; its snake_case statuses map `pending`→`pending`,
- * `in_progress`→`active`, `completed`→`done`).
+ * (`reporter_plan`), Codex's latest `update_plan` call (`codex-plan`; its snake_case statuses map `pending`→`pending`,
+ * `in_progress`→`active`, `completed`→`done`), or Antigravity's latest `update_steps` call (`antigravity-plan`).
  */
-export type PlanSource = 'TaskCreate' | 'TodoWrite' | 'reporter_plan' | 'codex-plan';
+export type PlanSource = 'TaskCreate' | 'TodoWrite' | 'reporter_plan' | 'codex-plan' | 'antigravity-plan';
 
 /** A session's plan: its title when it has one, where it came from, and its steps in order. */
 export interface Plan {
@@ -1158,6 +1158,7 @@ export interface SessionView {
    * else the app an Agent SDK host names itself by (`CLAUDE_AGENT_SDK_CLIENT_APP`'s name: `poly` for Poly), else `headless`
    * (`claude -p`, an SDK host that names none), and `background` for a `claude --bg` or agent-view job. Codex: the thread's
    * `session_meta.originator` exactly as Codex writes it (`Codex Desktop`, `codex-tui`, `Claude Code`, `codex_exec`, …).
+   * Antigravity: `terminal`, `ide` (desktop Antigravity IDE), or `poly` (referenced by a local Poly chat).
    * Null when not known (older reporters).
    */
   hostSurface: string | null;
@@ -1166,7 +1167,7 @@ export interface SessionView {
   /** The working directory, any machine's home shortened to `~`. */
   cwd: string;
   repoName: string | null;
-  /** `cd <cwd> && claude --resume <id>`, or `cd <cwd> && codex resume <id>`, quoted where needed; null for any other provider. */
+  /** `cd <cwd> && claude --resume <id>`, `cd <cwd> && codex resume <id>`, or `cd <cwd> && agy --resume <id>`, quoted where needed; null for any other provider. */
   resumeCommand: string | null;
   /** The same with `--fork-session`, or `codex fork <id>`; null for any other provider. */
   forkCommand: string | null;
@@ -1643,8 +1644,8 @@ export interface MachineView {
   /** When the server last took a report from this machine (server time). */
   lastReportAt: number;
   state: MachineState;
-  /** The Claude plugin's and the Codex reporter's versions on this machine; null for one never heard from it. */
-  reporters: { claude: ReporterVersion | null; codex: ReporterVersion | null };
+  /** The Claude plugin's, Codex reporter's and Antigravity reporter's versions on this machine; null for one never heard from it. */
+  reporters: { claude: ReporterVersion | null; codex: ReporterVersion | null; antigravity: ReporterVersion | null };
   /** The Codex daemon's version last reported from this machine; null when none. */
   codexDaemon: string | null;
   liveSessions: number;
@@ -1793,7 +1794,7 @@ const TEXT_CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
 
 const EVENT_KINDS: readonly EventKind[] = ['start', 'end', 'spawn', 'skill', 'done', 'fail', 'blow', 'compact', 'plan', 'wait', 'note', 'edit', 'message'];
 const FAILURE_CLASSES: readonly FailureClass[] = ['Tool error', 'Blocked by permission', 'Model API error', 'Refusal', 'Context window exhausted', 'Aborted', 'Unknown'];
-const PLAN_SOURCES: readonly PlanSource[] = ['TaskCreate', 'TodoWrite', 'reporter_plan', 'codex-plan'];
+const PLAN_SOURCES: readonly PlanSource[] = ['TaskCreate', 'TodoWrite', 'reporter_plan', 'codex-plan', 'antigravity-plan'];
 
 const absent = (v: unknown): v is null | undefined => v === null || v === undefined;
 const clip = (v: string, max: number): string => (v.length > max ? v.slice(0, max) : v);

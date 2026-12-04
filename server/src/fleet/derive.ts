@@ -88,19 +88,21 @@ export function shellQuote(word: string): string {
 }
 
 /**
- * `cd <cwd> && claude --resume <id>`, or `cd <cwd> && codex resume <id>`; null for any other provider, which has none
- * the server knows, and with no working directory to go to.
+ * `cd <cwd> && claude --resume <id>`, `cd <cwd> && codex resume <id>`, or `cd <cwd> && agy --resume <id>`; null for any
+ * other provider, which has none the server knows, and with no working directory to go to.
  */
 export function resumeCommand(provider: ProviderName, cwd: string, resumeId: string | null, id: string): string | null {
-  const resume = provider === 'claude' ? 'claude --resume' : provider === 'codex' ? 'codex resume' : null;
+  const resume = provider === 'claude' ? 'claude --resume' : provider === 'codex' ? 'codex resume' : provider === 'antigravity' ? 'agy --resume' : null;
   return resume === null || cwd === '' ? null : `cd ${shellQuote(cwd)} && ${resume} ${shellQuote(resumeId ?? id)}`;
 }
 
-/** The resume command with `--fork-session`, or `cd <cwd> && codex fork <id>`; null whenever there is no resume command. */
+/** The resume command with `--fork-session`, or `cd <cwd> && codex fork <id>`; null whenever there is no fork command. */
 export function forkCommand(provider: ProviderName, cwd: string, resumeId: string | null, id: string): string | null {
   const resume = resumeCommand(provider, cwd, resumeId, id);
   if (resume === null) return null;
-  return provider === 'codex' ? `cd ${shellQuote(cwd)} && codex fork ${shellQuote(resumeId ?? id)}` : `${resume} --fork-session`;
+  if (provider === 'codex') return `cd ${shellQuote(cwd)} && codex fork ${shellQuote(resumeId ?? id)}`;
+  if (provider === 'claude') return `${resume} --fork-session`;
+  return null;
 }
 
 /** A stored JSON column read back; null when it is empty or does not parse. */

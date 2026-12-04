@@ -29,6 +29,7 @@ export function machineNote(r: Report, now: number): Pick<MachineRow, 'id' | 'na
   const base = { id: r.machine.id, name: r.machine.name, os: r.machine.os, last_report_at: now };
   if (r.provider === 'codex') return { ...base, codex_reporter: r.reporter.version, codex_daemon: r.reporter.daemonVersion ?? null };
   if (r.provider === 'claude') return { ...base, claude_reporter: r.reporter.version };
+  if (r.provider === 'antigravity') return { ...base, antigravity_reporter: r.reporter.version };
   return base;
 }
 
@@ -121,7 +122,11 @@ const machineView = (m: MachineRow, sessions: readonly LiveSession[], now: numbe
   os: m.os,
   lastReportAt: m.last_report_at,
   state: machineState(m.last_report_at, now, serverStartedAt),
-  reporters: { claude: reporterOn('claude', m.claude_reporter, sessions), codex: reporterOn('codex', m.codex_reporter, sessions) },
+  reporters: {
+    claude: reporterOn('claude', m.claude_reporter, sessions),
+    codex: reporterOn('codex', m.codex_reporter, sessions),
+    antigravity: reporterOn('antigravity', m.antigravity_reporter, sessions),
+  },
   codexDaemon: m.codex_daemon,
   // An ended session still lingering on the wall is not counted live.
   liveSessions: sessions.filter((s) => s.status !== 'done').length,

@@ -164,10 +164,11 @@ const CLEAR: SlashCommand = { name: "/clear", command: "clear", desc: "Start a n
 const COMPACT: SlashCommand = { name: "/compact", command: "compact", desc: "Free up context by summarizing the conversation so far" };
 const CODEX_COMPACT: SlashCommand = { ...COMPACT, desc: "Summarize conversation to prevent hitting the context limit" };
 
-/** The commands the dashboard offers per provider. Codex has no native /clear, so its sessions are offered /compact only. */
+/** The commands the dashboard offers per provider. Codex takes /compact only; Antigravity is observe-only. */
 export const COMMANDS: Record<Provider, readonly SlashCommand[]> = {
   claude: [CLEAR, COMPACT],
   codex: [CODEX_COMPACT],
+  antigravity: [],
 };
 
 const NUMBER_WORDS = ["zero", "one", "two", "three", "four"];

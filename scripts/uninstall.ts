@@ -13,6 +13,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import {
+  ANTIGRAVITY_ENV,
+  ANTIGRAVITY_REPORTER,
   CLAUDE_SETTINGS,
   CODEX_MCP_HELPER,
   CODEX_REPORTER,
@@ -53,14 +55,15 @@ Dry run by default: prints every file it would delete and every command it would
 Add --apply to make the changes.
 
 Components (with none named, the reporters installed on this machine are removed: the Claude plugin,
-codex-reporter, opencode-reporter and the Pi extension, each found as doctor finds it; never the server):
-  --server    Stop the server's user service and delete its unit
-  --claude    Uninstall the sitrep-reporter plugin and remove this repository's Claude plugin marketplace;
-              remove the telemetry settings install added to ~/.claude/settings.json
-  --codex     Uninstall the sitrep-codex plugin, remove this repository's Codex plugin marketplace, stop
-              the codex-reporter user service and delete its unit
-  --opencode  Stop the opencode-reporter user service and delete its unit
-  --pi        Delete the Pi extension file install added (only while it starts with install's marker line)
+codex-reporter, antigravity-reporter, opencode-reporter and the Pi extension, each found as doctor finds it; never the server):
+  --server       Stop the server's user service and delete its unit
+  --claude       Uninstall the sitrep-reporter plugin and remove this repository's Claude plugin marketplace;
+                 remove the telemetry settings install added to ~/.claude/settings.json
+  --codex        Uninstall the sitrep-codex plugin, remove this repository's Codex plugin marketplace, stop
+                 the codex-reporter user service and delete its unit
+  --antigravity  Stop the antigravity-reporter user service and delete its unit
+  --opencode     Stop the opencode-reporter user service and delete its unit
+  --pi           Delete the Pi extension file install added (only while it starts with install's marker line)
 
 Options:
   --purge     Also delete the named components' data: the server's config and database (dashboard history), the
@@ -147,6 +150,16 @@ function uninstallPlan(o: UninstallOptions): Step[] {
       ],
     });
   }
+  if (o.antigravity) {
+    steps.push({
+      title: 'Antigravity',
+      blockers: [],
+      actions: [
+        ...disableService(ANTIGRAVITY_REPORTER),
+        ...purgeActions(o, [ANTIGRAVITY_ENV, path.join(DATA_HOME, 'antigravity-reporter-state.json'), ANTIGRAVITY_REPORTER.log], 'the antigravity-reporter config, saved state and log'),
+      ],
+    });
+  }
   if (o.opencode) {
     // With --codex in this run, the Codex step above takes the shared config.
     const env = !o.codex && !codexStays;
@@ -189,7 +202,7 @@ function uninstallPlan(o: UninstallOptions): Step[] {
   // Every reporter keeps one machine id in the Claude config folder. It stays: with a new one, a reinstall would report as a
   // second machine.
   const shared: Action[] = [];
-  if ((o.claude || o.codex || o.opencode || o.pi) && fs.existsSync(MACHINE_ID_FILE)) shared.push({ kind: 'note', text: `Kept the machine id ${tilde(MACHINE_ID_FILE)}.` });
+  if ((o.claude || o.codex || o.antigravity || o.opencode || o.pi) && fs.existsSync(MACHINE_ID_FILE)) shared.push({ kind: 'note', text: `Kept the machine id ${tilde(MACHINE_ID_FILE)}.` });
   if (o.purge) shared.push({ kind: 'rmdir-if-empty', path: DATA_HOME });
   if (shared.length) steps.push({ title: 'Shared', blockers: [], actions: shared });
   return steps;
@@ -198,14 +211,14 @@ function uninstallPlan(o: UninstallOptions): Step[] {
 /** The command line, read by Node's own parser, which refuses an unknown option and a stray argument. */
 function readArgs(argv: string[]): (UninstallOptions & { apply: boolean; found: boolean }) | 'help' {
   const flag = { type: 'boolean' } as const;
-  const { values: v } = parseArgs({ args: argv, options: { help: { ...flag, short: 'h' }, server: flag, claude: flag, codex: flag, opencode: flag, pi: flag, purge: flag, apply: flag } });
+  const { values: v } = parseArgs({ args: argv, options: { help: { ...flag, short: 'h' }, server: flag, claude: flag, codex: flag, antigravity: flag, opencode: flag, pi: flag, purge: flag, apply: flag } });
   if (v.help) return 'help';
   const [server, purge, apply] = [v.server, v.purge, v.apply].map(Boolean);
-  let reporters: Reporters = { claude: Boolean(v.claude), codex: Boolean(v.codex), opencode: Boolean(v.opencode), pi: Boolean(v.pi) };
+  let reporters: Reporters = { claude: Boolean(v.claude), codex: Boolean(v.codex), antigravity: Boolean(v.antigravity), opencode: Boolean(v.opencode), pi: Boolean(v.pi) };
   const found = !server && !Object.values(reporters).some(Boolean);
   if (found) {
     reporters = installedHere();
-    if (!Object.values(reporters).some(Boolean)) throw new Error('name what to remove: --server, --claude, --codex, --opencode and/or --pi (no reporter is installed on this machine)');
+    if (!Object.values(reporters).some(Boolean)) throw new Error('name what to remove: --server, --claude, --codex, --antigravity, --opencode and/or --pi (no reporter is installed on this machine)');
   }
   return { server, ...reporters, purge, apply, found };
 }

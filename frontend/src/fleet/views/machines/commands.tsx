@@ -22,7 +22,7 @@ export interface CommandSpec {
 }
 
 /** The harnesses Add a machine installs, in its order; each name is the installer's flag (`--opencode`) and the harness's own (protocol ProviderName). */
-export const HARNESSES = ["claude", "codex", "opencode", "pi"] as const;
+export const HARNESSES = ["claude", "codex", "antigravity", "opencode", "pi"] as const;
 export type Harness = (typeof HARNESSES)[number];
 
 /**
@@ -59,7 +59,7 @@ export const reinstallCommand = (url: string): string => `npx tsx scripts/instal
 const UPDATE = "git pull --ff-only && npm ci && npm run build && npx tsx scripts/install.ts --apply";
 
 /** The fix commands for one machine, run in its clone (OPERATIONS Troubleshooting and Upgrade), for the harnesses it reports. */
-export function machineCommands(os: Os, claude: boolean, codex: boolean): CommandSpec[] {
+export function machineCommands(os: Os, claude: boolean, codex: boolean, antigravity = false): CommandSpec[] {
   const mac = os === "macos";
   const rows: (CommandSpec | false)[] = [
     { key: "check", label: "Check", text: "npx tsx scripts/doctor.ts" },
@@ -74,6 +74,16 @@ export function machineCommands(os: Os, claude: boolean, codex: boolean): Comman
       text: mac ? "launchctl kickstart -k gui/$(id -u)/dev.sitrep.codex-reporter" : "systemctl --user restart sitrep-codex-reporter",
     },
     codex && { key: "log", label: "codex-reporter log", text: mac ? "tail -n 50 ~/.sitrep/codex-reporter.log" : "journalctl --user -u sitrep-codex-reporter -e" },
+    antigravity && {
+      key: "restart-antigravity",
+      label: "Restart antigravity-reporter",
+      text: mac ? "launchctl kickstart -k gui/$(id -u)/dev.sitrep.antigravity-reporter" : "systemctl --user restart sitrep-antigravity-reporter",
+    },
+    antigravity && {
+      key: "log-antigravity",
+      label: "antigravity-reporter log",
+      text: mac ? "tail -n 50 ~/.sitrep/antigravity-reporter.log" : "journalctl --user -u sitrep-antigravity-reporter -e",
+    },
     // With no component named, the uninstaller too acts on the reporters installed here.
     { key: "uninstall", label: "Uninstall", text: "npx tsx scripts/uninstall.ts --apply" },
   ];

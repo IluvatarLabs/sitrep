@@ -90,7 +90,7 @@ function useAddDialog(): [boolean, (open: boolean) => void] {
   return [open, set];
 }
 
-const PROVIDERS: readonly Provider[] = ["claude", "codex"];
+const PROVIDERS: readonly Provider[] = ["claude", "codex", "antigravity"];
 
 /**
  * A reporter its live sessions show outside the server's range (MachineView.reporters): "outdated" or "newer"; else null. A
@@ -171,7 +171,7 @@ export function MachineName({ m, shared }: { m: MachineView; shared: boolean }) 
   );
 }
 
-const REPORTER: Record<Provider, string> = { claude: "Claude plugin", codex: "Codex reporter" };
+const REPORTER: Record<Provider, string> = { claude: "Claude plugin", codex: "Codex reporter", antigravity: "Antigravity reporter" };
 
 /** A version as the table shows it, its release number ("0.1.0" of "0.1.0-sim"); the whole one is in its title. */
 const release = (v: string): string => /^\d+\.\d+\.\d+/.exec(v)?.[0] ?? v;
@@ -197,7 +197,7 @@ function Versions({ m }: { m: MachineView }) {
     );
   };
   const reporters = PROVIDERS.map(version);
-  if (!reporters.some(Boolean) && !m.codexDaemon) return <Unknown reason="No Claude or Codex reporter version reported" />;
+  if (!reporters.some(Boolean) && !m.codexDaemon) return <Unknown reason="No Claude, Codex or Antigravity reporter version reported" />;
   return (
     <>
       {reporters.some(Boolean) ? <Dots items={reporters} /> : null}
@@ -219,9 +219,11 @@ function Hooks({ m, hooks }: { m: MachineView; hooks: MachineHealth["hooks"] }) 
 /** The commands for a machine, its problems named on the ones that fix them. */
 function Detail({ m, health, now, hour }: { m: MachineView; health: MachineHealth; now: number; hour: number }) {
   const os = osOf(m.os);
-  // A machine whose versions are unknown gets both harnesses' commands.
-  const claude = m.reporters.claude !== null || m.reporters.codex === null;
-  const codex = m.reporters.codex !== null || m.reporters.claude === null;
+  // A machine whose versions are unknown gets Claude and Codex commands; known reporters get their own.
+  const noneKnown = m.reporters.claude === null && m.reporters.codex === null && m.reporters.antigravity === null;
+  const claude = m.reporters.claude !== null || noneKnown;
+  const codex = m.reporters.codex !== null || noneKnown;
+  const antigravity = m.reporters.antigravity !== null;
   const outdated = PROVIDERS.filter((p) => offRange(m, p) === "outdated").map((p) => REPORTER[p]);
   const notes: Record<string, string | null> = {
     check: m.state === "silent" || m.state === "restart" ? STATE[m.state].word : null,
@@ -235,7 +237,7 @@ function Detail({ m, health, now, hour }: { m: MachineView; health: MachineHealt
         <h3 className="mc-h3">
           {`Run on ${m.name}, in its clone`} <span className="mc-meta">{OS_NAME[os]}</span>
         </h3>
-        {machineCommands(os, claude, codex).map((c) => (
+        {machineCommands(os, claude, codex, antigravity).map((c) => (
           // The machine's own state ("Claude plugin outdated"), then what to know before running it.
           <Command key={c.key} label={c.label} note={[notes[c.key], c.note].filter(Boolean).join("; ")} text={c.text} />
         ))}

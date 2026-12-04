@@ -189,6 +189,8 @@ const MIGRATIONS: readonly string[] = [
   // ends it at the next start.
   `CREATE TABLE push_subscriptions (endpoint TEXT PRIMARY KEY, sign_in TEXT NOT NULL REFERENCES sign_ins(id_hash) ON DELETE CASCADE,
      p256dh TEXT NOT NULL, auth TEXT NOT NULL, bound TEXT NOT NULL, created_at INTEGER NOT NULL) WITHOUT ROWID;`,
+  // 17: the antigravity-reporter version last reported from a machine.
+  'ALTER TABLE machines ADD COLUMN antigravity_reporter TEXT;',
 ];
 
 export { sessionKey } from './protocol.js';
@@ -430,6 +432,7 @@ export interface MachineRow {
   claude_reporter: string | null;
   codex_reporter: string | null;
   codex_daemon: string | null;
+  antigravity_reporter: string | null;
 }
 
 /** A `push_subscriptions` row: a device's push address and keys, the sign-in that owns it, and its binding to the admin secret. */
@@ -536,11 +539,12 @@ export const REPLAY_STEP = 1_000_000;
 
 /**
  * The harnesses whose reporters read the harness's stored record, codex-reporter its session files, hermes-reporter Hermes's
- * store, opencode-reporter OpenCode's session log and pi-reporter Pi's session entries, and so can send history as one rise.
+ * store, opencode-reporter OpenCode's session log, pi-reporter Pi's session entries and antigravity-reporter Antigravity's
+ * store and transcripts, and so can send history as one rise.
  * Claude usage arrives a request at a time from Claude Code's telemetry and never as history, and one live Claude request can
  * rise by more than REPLAY_STEP.
  */
-export const READS_HISTORY: readonly string[] = ['codex', 'hermes', 'opencode', 'pi'];
+export const READS_HISTORY: readonly string[] = ['codex', 'hermes', 'opencode', 'pi', 'antigravity'];
 
 /** A sample of a session of `provider` whose rise is its reporter reading history, which every token chart leaves out; judged on every kind's rise. */
 export const isReplay = (s: Pick<SampleRow, 'tokens_delta'>, provider: string): boolean => READS_HISTORY.includes(provider) && s.tokens_delta >= REPLAY_STEP;

@@ -46,8 +46,8 @@ const whole = (v: unknown): number | null => (typeof v === 'number' && Number.is
 /** A loop's context fill, in the columns the session and agent tables share. */
 const contextColumns = (c: ContextFill) => ({ context_tokens: c.tokens, context_window: c.window, context_percent: c.percent });
 
-/** The harnesses whose reporters read a session's start from the harness's own record: Hermes's store, OpenCode's session, Pi's session header. */
-const RECORDS_START: readonly string[] = ['hermes', 'opencode', 'pi'];
+/** The harnesses whose reporters read a session's start from the harness's own record: Hermes's store, OpenCode's session, Pi's session header, Antigravity's transcript. */
+const RECORDS_START: readonly string[] = ['hermes', 'opencode', 'pi', 'antigravity'];
 
 /**
  * When the session started. A Hermes, OpenCode or Pi session's reported start is always believed: its reporter reads it from the
