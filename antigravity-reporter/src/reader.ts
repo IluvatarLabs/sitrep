@@ -257,7 +257,7 @@ export function isSystemHookMessage(source: string, content: string | null): boo
   if (source === 'SYSTEM_SDK') return true;
   if (!content) return false;
   if (/injected by a SessionStart hook/i.test(content)) return true;
-  if (/<SYSTEM_MESSAGE>/i.test(content) && !/\[Message\]/.test(content)) return true;
+  if (/^\s*(?:The following is a )?<SYSTEM_MESSAGE>/i.test(content) && !/\[Message\]/.test(content)) return true;
   return false;
 }
 
