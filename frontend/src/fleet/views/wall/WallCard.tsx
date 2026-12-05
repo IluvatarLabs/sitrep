@@ -1,6 +1,6 @@
 // One session as a card in the Fleet's Cards layout, its rows on the grid's row tracks (wall.css: the card is a
 // subgrid), so a row lines up across the cards beside it:
-//   1. its state's mark, its name on two lines that end in "…" where it is longer (the whole name its title), and its pin;
+//   1. its state's mark, its name on one line that ends in "…" where it is longer (the whole name its title), and its pin;
 //   2. on separate lines: its harness's logo, model and effort, whole; the machine (when the groups do not name it), where it
 //      runs when that is not a terminal ("Desktop", "headless"; Chips SurfaceChip), and its path; its git line; its session id
 //      to copy;

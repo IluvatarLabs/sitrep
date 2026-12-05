@@ -11,3 +11,4 @@ coverage/
 .env*
 *.env
 *.tsbuildinfo
+mod/claude-reporter/types/claude-code.d.ts
