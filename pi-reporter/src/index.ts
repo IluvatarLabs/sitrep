@@ -247,7 +247,8 @@ function observe(pi: ExtensionAPI, config: Config): void {
   /**
    * One entry's tokens under its model and tier. Pi's `input` already leaves out the cache, and its `cacheWrite` holds the
    * 1-hour writes (packages/ai/src/types.ts:477-479), split off as the protocol keeps them. Long is the server's line for the
-   * model: a prompt over 100,000 tokens for Claude, else over 272,000 (protocol.ts longLine). An entry without tokens adds no row.
+   * model: a prompt over 100,000 tokens for Claude, over 200,000 for Gemini, else over 272,000 (protocol.ts longLine). An entry
+   * without tokens adds no row.
    */
   function book(model: string, u: Usage): void {
     const input = n(u.input);

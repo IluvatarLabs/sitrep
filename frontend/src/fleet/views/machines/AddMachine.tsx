@@ -33,13 +33,13 @@ export function AddMachine({ machines, onClose }: { machines: readonly MachineVi
   const titleId = useId();
   const harnessId = useId();
   const [os, setOs] = useState<Os>(browserOs);
-  // Claude Code and Codex start picked, as before; Antigravity, OpenCode and Pi start unpicked.
-  const [picked, setPicked] = useState<Record<Harness, boolean>>({ claude: true, codex: true, antigravity: false, opencode: false, pi: false });
+  // Claude Code and Codex start picked, as before; OpenCode and Pi, which fewer machines run, unpicked.
+  const [picked, setPicked] = useState<Record<Harness, boolean>>({ claude: true, codex: true, opencode: false, pi: false });
   const signInToView = useSignInToView();
   // The machines already known when the panel opened: the first one that is not is the new machine.
   const [known] = useState(() => new Set(machines.map((m) => m.id)));
   const arrived = machines.find((m) => !known.has(m.id));
-  const { claude, codex, antigravity, opencode, pi } = picked;
+  const { claude, codex, opencode, pi } = picked;
   const origin = window.location.origin;
   return (
     <Panel modal title="Add a machine" titleId={titleId} onClose={onClose} className="mc-add">
@@ -75,8 +75,8 @@ export function AddMachine({ machines, onClose }: { machines: readonly MachineVi
               Codex hooks: <span className="mc-dim">trusted by the installer</span>
             </li>
           ) : null}
-          {/* Linger keeps a user service running after logout: codex-reporter, opencode-reporter and antigravity-reporter each run as one. */}
-          {(codex || opencode || antigravity) && os === "linux" ? (
+          {/* Linger keeps a user service running after logout: codex-reporter and opencode-reporter each run as one. */}
+          {(codex || opencode) && os === "linux" ? (
             <li>
               <Command text="loginctl enable-linger $USER" />
             </li>

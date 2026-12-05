@@ -1,7 +1,6 @@
 // What the console shows for answering a session, worked out from one SessionView, the server's switches and the sign-in.
 // Single owner: signed in means Admin, and Admin may answer every session. Pure.
 import { LEVEL_KINDS, type RespondLimit } from "../../../server/src/fleet/protocol";
-import { surfaceLabel } from "./provider";
 import { cardKind, liveOpenAsk, openAsk } from "./states";
 import type { AskDetail, AskKind, AskSummary, DashboardCommand, Delivery, DeliveryKind, Provider, ProviderName, QuestionAnswer, RespondKind, RespondMe, SessionView } from "./types";
 
@@ -53,19 +52,8 @@ export function canAnswer({ respond: r, compat }: Pick<SessionView, "respond" | 
   return r.accepts.length > 0 && levelAllows ? "cant" : "off";
 }
 
-/**
- * A plan this session can only send back: approving needs permission hooks it doesn't run, or the session runs in an app that
- * sets its plan mode itself (planApprovedIn).
- */
+/** A plan this session can only send back: approving needs permission hooks it doesn't run. */
 export const planBackOnly = ({ respond: r }: Pick<SessionView, "respond">): boolean => !!r && r.accepts.includes("plan-feedback") && !r.accepts.includes("plan-approve");
-
-/**
- * Where a plan this session can only send back is approved when its permission hooks do run: the app an Agent SDK host named
- * (its surface's label, "Poly"), whose own plan mode an approval from here would not change (claude-reporter respond.ts
- * respondInfo, `hostApp`). Null when its permission hooks do not run, or it names no surface.
- */
-export const planApprovedIn = ({ respond: r, hostSurface }: Pick<SessionView, "respond" | "hostSurface">): string | null =>
-  !r || r.limits.includes("no-permission-hooks") ? null : surfaceLabel(hostSurface);
 
 /**
  * Whether a session takes an answer from a row now: it waits on its person, or holds an open ask whatever its status,
@@ -164,11 +152,10 @@ const CLEAR: SlashCommand = { name: "/clear", command: "clear", desc: "Start a n
 const COMPACT: SlashCommand = { name: "/compact", command: "compact", desc: "Free up context by summarizing the conversation so far" };
 const CODEX_COMPACT: SlashCommand = { ...COMPACT, desc: "Summarize conversation to prevent hitting the context limit" };
 
-/** The commands the dashboard offers per provider. Codex takes /compact only; Antigravity is observe-only. */
+/** The commands the dashboard offers per provider. Codex has no native /clear, so its sessions are offered /compact only. */
 export const COMMANDS: Record<Provider, readonly SlashCommand[]> = {
   claude: [CLEAR, COMPACT],
   codex: [CODEX_COMPACT],
-  antigravity: [],
 };
 
 const NUMBER_WORDS = ["zero", "one", "two", "three", "four"];

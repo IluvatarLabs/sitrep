@@ -18,7 +18,7 @@ export function PageComposer({ s, footRef }: { s: SessionView; footRef?: Ref<HTM
   const [draft, setDraft] = useState("");
   const [clearAsked, setClearAsked] = useState(false);
   // What was sent shows at once in the session's feeds open elsewhere (the inspector's).
-  const { busy, error, run } = useSender(ctx, async () => askFeedsNow(s.id));
+  const { busy, error, run } = useSender(ctx, s.hostSurface, async () => askFeedsNow(s.id));
   if (!ctx) return null;
   const me = ctx.me;
   const verdict = canAnswer(s, null);

@@ -273,7 +273,8 @@ see what the fleet is doing and look into one session. They cannot answer, messa
 
 ## Trace your own apps
 
-Any app that sends OpenTelemetry traces shows its model and tool calls as sessions, beside your agents.
+Any app — or coding agent with built-in OpenTelemetry, such as GitHub Copilot or Qwen Code — that sends
+OpenTelemetry traces shows its model and tool calls as sessions, beside your agents.
 [OpenTelemetry traces](OPERATIONS.md#opentelemetry-traces) says how to set it up.
 
 ## Keep a screen on it

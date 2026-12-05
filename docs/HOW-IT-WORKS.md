@@ -5,7 +5,6 @@
 ```
  laptop        Claude Code ── plugin ───────────────┐
  workstation   Codex ──────── plugin + reporter ────┤
-               Antigravity ── reporter ─────────────┤
                OpenCode ───── reporter ─────────────┼──▶  SITREP server  ──▶  your browser (live)
                Pi ─────────── extension ────────────┤     (Node, SQLite)  ──▶  your phone
  server        Hermes ─────── read-only sidecar ────┤
@@ -18,7 +17,6 @@
 | The Claude Code plugin, `sitrep-reporter` | Inside each Claude Code session | Reports the session's state, its asks and their answers |
 | Claude Code's own telemetry | Each Claude Code session | Carries the session's usage to the server, one event per API request. The installer turns it on |
 | The Codex plugin, `sitrep-codex`, and `codex-reporter` | Each machine that runs Codex | The plugin's hooks write to a local spool; the reporter service reads the spool, Codex's session files and the Codex daemon, and sends the reports |
-| `antigravity-reporter` | Each machine that runs Antigravity | Reads Antigravity's local SQLite summary store, transcripts and subagent descriptors read-only and reports its CLI, IDE and Poly sessions. It never answers |
 | `hermes-reporter` | Beside Hermes, as a sidecar | Reads Hermes's own store read-only and reports its sessions. It never answers |
 | `opencode-reporter` | Each machine that runs OpenCode | Follows OpenCode's background service through OpenCode's own client and reports its sessions, their asks and their answers |
 | The Pi extension, `pi-reporter` | Inside each Pi session | Reports the session from inside Pi. It never answers |
@@ -61,13 +59,16 @@ exactly that answer. You can still answer in the terminal: the first answer wins
 yours.
 
 - **Claude Code** sessions are answered through the plugin, and so are those an app runs through the Agent SDK when the app
-  names itself, as Poly does, except a plan's approval, which is given in the app because the app sets its own plan mode.
-  A `claude -p` run, or an SDK host that names no app, is headless and takes no answers.
+  names itself, as Poly does. A permission such an app answers first is shown as answered, without which way: Claude
+  Code tells a plugin only the words the app refused in.
+  A `claude -p` run, an SDK host that names no app, and a run with no window of its own started from inside a Claude
+  Code session (such as a `claude -p` that a tool runs in an app's session) are headless and take no answers. So is an
+  app that was itself launched from a Claude Code session's shell.
 - **Codex** sessions running in Codex's managed daemon on that machine are answered through it. The others (`codex exec`,
   a desktop-app local project, a thread of Poly's own app-server, a machine without the daemon) are shown, not answered.
 - **OpenCode** sessions, which the reporter sees only in OpenCode's background service, are answered through it: Allow
   once, Deny with or without a reason, and OpenCode's questions.
-- **Antigravity**, **Pi** and **Hermes** sessions, and those of apps that send OpenTelemetry traces, are shown, not answered.
+- **Pi** and **Hermes** sessions, and those of apps that send OpenTelemetry traces, are shown, not answered.
 
 Where a Claude Code or Codex session can be answered you can also send it a message or `/compact`; a Claude Code session
 also takes `/clear`. An OpenCode session takes neither from the dashboard: type them in OpenCode.
@@ -80,7 +81,7 @@ That is all SITREP does to a session. It never controls a terminal, and never st
   requests too. A fast-mode request is priced at the model's fast rate.
 - **Codex:** from the usage Codex records for each response in its session files, at the tier Codex recorded for it
   (fast, flex or ultrafast); a response with no recorded tier is priced at the standard rate.
-- **Antigravity, OpenCode, Pi and Hermes:** from the tokens each records per model.
+- **OpenCode, Pi and Hermes:** from the tokens each records per model.
 - **Apps that send OpenTelemetry traces:** from the tokens on each model call's span, each call counted once.
 
 The server prices the tokens with LiteLLM's public price table, plus your own overrides. Every cost is an estimate and

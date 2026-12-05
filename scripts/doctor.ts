@@ -1,8 +1,9 @@
 #!/usr/bin/env -S npx tsx
 // SITREP doctor: read-only checks of this machine.
 // Node, the clone and its build, the Claude and Codex plugins, Claude Code's telemetry, the codex-reporter and opencode-reporter
-// services, OpenCode's service registration, the Pi extension, the server each reporter sends to, whether it takes their admin
-// secret and whether the versions fit, and the machine id. Each problem prints the command that fixes it.
+// services, OpenCode's service registration, the Pi extension, an Antigravity reporter an earlier install left (withdrawn), the
+// server each reporter sends to, whether it takes their admin secret and whether the versions fit, and the machine id. Each
+// problem prints the command that fixes it.
 //
 // It changes nothing: it reads files, runs `--version` and list commands and the telemetry headers helper (its output, which
 // holds the secret, is never printed), asks Codex's app-server for `hooks/list` (the daemon when one runs, else a private
@@ -16,6 +17,8 @@ import { parseArgs } from 'node:util';
 import { CAPTURE_LEVELS, MACHINE_HEADER, TOKEN_HEADER, VIEW_GATED, type ReporterName, type StateBody } from '../server/src/fleet/protocol.ts';
 import {
   ANTIGRAVITY_ENV,
+  ANTIGRAVITY_PLUGIN_DIR,
+  ANTIGRAVITY_REMOVE,
   ANTIGRAVITY_REPORTER,
   CLAUDE_DEFAULT_URL as DEFAULT_URL,
   CLAUDE_SETTINGS,
@@ -59,8 +62,9 @@ Usage: npx tsx scripts/doctor.ts
 
 Checks Node, the clone and its build, the Claude Code plugin and Claude Code's telemetry, the Codex plugin and its hook
 trust, the codex-reporter service, the opencode-reporter service and OpenCode's background service registration, the Pi
-extension, the server each reporter sends to, whether it takes their admin secret and whether the versions fit, and the
-machine id. Each problem prints the command that fixes it. Exits 1 when there is a problem.`;
+extension, an Antigravity reporter an earlier install left (SITREP has withdrawn it while it is rebuilt), the server each
+reporter sends to, whether it takes their admin secret and whether the versions fit, and the machine id. Each problem prints
+the command that fixes it. Exits 1 when there is a problem.`;
 
 let problems = 0;
 const ok = (text: string): void => console.log(`  ✓ ${text}`);
@@ -118,8 +122,6 @@ async function main(): Promise<number> {
   const codexHere = codexVersion !== null || reporterHere;
   // opencode-reporter is installed here when its service is; the Pi extension, when its file starts with install's marker.
   const opencodeHere = fs.existsSync(serviceFile(OPENCODE_REPORTER));
-  const antigravityHere = PLATFORM ? fs.existsSync(serviceFile(ANTIGRAVITY_REPORTER)) : fs.existsSync(ANTIGRAVITY_ENV);
-  const agyVersion = versionOf(run('agy', ['--version']));
   const piText = piExtensionText();
   const piHere = piText !== null && piText.startsWith(PI_MARKER);
   // How a reporter here is (re)installed: on the server machine it finds the server and its secret itself.
@@ -143,7 +145,6 @@ async function main(): Promise<number> {
   const builds = [
     ...(serverHere ? [{ what: 'server', file: SERVER.entry, cmd: 'npm run build' }, { what: 'dashboard', file: path.join(REPO_ROOT, 'frontend', 'dist', 'index.html'), cmd: 'npm run build' }] : []),
     ...(reporterHere ? [{ what: 'codex-reporter', file: CODEX_REPORTER.entry, cmd: 'npm run build -w codex-reporter' }] : []),
-    ...(antigravityHere ? [{ what: 'antigravity-reporter', file: ANTIGRAVITY_REPORTER.entry, cmd: 'npm run build -w antigravity-reporter' }] : []),
     ...(opencodeHere ? [{ what: 'opencode-reporter', file: OPENCODE_REPORTER.entry, cmd: 'npm run build -w opencode-reporter' }] : []),
   ];
   const unbuilt = builds.filter((b) => !fs.existsSync(b.file));
@@ -204,23 +205,6 @@ async function main(): Promise<number> {
     else bad('codex-reporter not running', `${restart(CODEX_REPORTER)}; logs: ${logs(CODEX_REPORTER)}`);
   }
 
-  // Antigravity.
-  const agyDb = path.join(os.homedir(), '.gemini', 'antigravity-cli', 'conversation_summaries.db');
-  if (!antigravityHere) skip(agyVersion !== null || fs.existsSync(agyDb) ? `Antigravity${agyVersion ? ` ${agyVersion}` : ''} reports nothing from here: antigravity-reporter is not installed (${install('--antigravity')})` : 'antigravity-reporter not installed');
-  else {
-    const env = fs.existsSync(ANTIGRAVITY_ENV) ? fs.readFileSync(ANTIGRAVITY_ENV, 'utf8') : null;
-    if (env === null) bad(`No antigravity-reporter config (${tilde(ANTIGRAVITY_ENV)})`, install('--antigravity'));
-    else {
-      const token = envValue(env, 'ANTIGRAVITY_REPORTER_TOKEN') || envValue(env, 'CODEX_REPORTER_TOKEN');
-      const url = (envValue(env, 'ANTIGRAVITY_REPORTER_SERVER_URL') || envValue(env, 'CODEX_REPORTER_SERVER_URL') || DEFAULT_URL).replace(/\/+$/, '');
-      if (!token) bad('antigravity-reporter has no admin secret', install('--antigravity'));
-      sendsTo(url, 'antigravity-reporter', token, 'its config holds none');
-    }
-    if (!PLATFORM || !fs.existsSync(serviceFile(ANTIGRAVITY_REPORTER))) bad('antigravity-reporter service not installed', install('--antigravity'));
-    else if (running(ANTIGRAVITY_REPORTER)) ok(`antigravity-reporter running${agyVersion ? ` (Antigravity ${agyVersion})` : ''}`);
-    else bad('antigravity-reporter not running', `${restart(ANTIGRAVITY_REPORTER)}; logs: ${logs(ANTIGRAVITY_REPORTER)}`);
-  }
-
   // OpenCode. opencode-reporter reads codex-reporter's config and finds OpenCode's background service by the file the service
   // registers itself in, as OpenCode's own client does (@opencode/client Service.discover: $XDG_STATE_HOME, else ~/.local/state,
   // then opencode/service.json). The reporter's XDG_STATE_HOME is its config's: its service sets only PATH.
@@ -247,6 +231,15 @@ async function main(): Promise<number> {
       bad(`OpenCode's background service is registered in ${tilde(shellRegistration)}, where opencode-reporter does not look`, `add XDG_STATE_HOME=${path.dirname(path.dirname(shellRegistration))} to ${tilde(REPORTER_ENV)}, then ${restart(OPENCODE_REPORTER)}`);
     } else skip(`No OpenCode background service now (none registered in ${tilde(registration)}); opencode-reporter waits for the one the opencode terminal or desktop app starts`);
   }
+
+  // Antigravity: SITREP's reporter for it is withdrawn while it is rebuilt (install.ts ANTIGRAVITY_WITHDRAWN), so what an earlier
+  // install left here is a problem, which the uninstaller removes. Read from files only: `agy` is never run.
+  const antigravityLeft = [
+    fs.existsSync(serviceFile(ANTIGRAVITY_REPORTER)) && 'its service',
+    fs.existsSync(ANTIGRAVITY_PLUGIN_DIR) && `its plugin ${tilde(ANTIGRAVITY_PLUGIN_DIR)}`,
+    fs.existsSync(ANTIGRAVITY_ENV) && `its config ${tilde(ANTIGRAVITY_ENV)}, which holds the admin secret`,
+  ].filter((left): left is string => typeof left === 'string');
+  if (antigravityLeft.length) bad(`An Antigravity reporter is left on this machine (${antigravityLeft.join('; ')}); SITREP has withdrawn it while it is rebuilt`, ANTIGRAVITY_REMOVE);
 
   // Pi: the extension runs inside each pi process, with its own config; `pi --version` prints Pi's version and exits.
   const piHave = piVersion();
@@ -291,7 +284,7 @@ async function main(): Promise<number> {
   const idRow = 'docs/OPERATIONS.md#troubleshooting ("Nothing reports from a machine")';
   if (machineId) ok(`Machine id ${machineId} (${tilde(MACHINE_ID_FILE)})`);
   else if (idUnread !== null || idText !== null) bad(`${tilde(MACHINE_ID_FILE)} ${idUnread === null ? 'holds no machine id' : `cannot be read (${idUnread})`}`, `fix its permission or delete it; a new id makes a new machine row (${idRow})`);
-  else if (claudeVersion !== null || codexHere || antigravityHere || opencodeHere || piHere) notYet(`No machine id yet (${tilde(MACHINE_ID_FILE)})`, `start codex-reporter, antigravity-reporter or opencode-reporter, or a Claude Code or Pi session; any of them creates it (${idRow})`);
+  else if (claudeVersion !== null || codexHere || opencodeHere || piHere) notYet(`No machine id yet (${tilde(MACHINE_ID_FILE)})`, `start codex-reporter or opencode-reporter, or a Claude Code or Pi session; any of them creates it (${idRow})`);
 
   console.log(problems ? `\n${String(problems)} problem${problems === 1 ? '' : 's'}.` : '\nNo problems.');
   return problems ? 1 : 0;
@@ -384,8 +377,8 @@ async function checkServer(url: string, senders: Sender[], machineId: string | n
   // which runs `claude plugin update` and restarts codex-reporter (install.ts); Claude Code sessions then take it once restarted,
   // as that command itself asks ("Restart to apply changes").
   const updateCommand = 'git pull --ff-only && npm ci && npm run build && npx tsx scripts/install.ts --apply';
-  const update = { claude: `${updateCommand}, then restart (resume) open Claude Code sessions`, codex: updateCommand, antigravity: updateCommand };
-  for (const provider of ['claude', 'codex', 'antigravity'] as const) {
+  const update = { claude: `${updateCommand}, then restart (resume) open Claude Code sessions`, codex: updateCommand };
+  for (const provider of ['claude', 'codex'] as const) {
     const r = row.reporters[provider];
     if (r === null) continue;
     const name: ReporterName = `${provider}-reporter`;

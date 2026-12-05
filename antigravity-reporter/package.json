@@ -1,6 +1,6 @@
 {
   "name": "antigravity-reporter",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -8,16 +8,11 @@
     "node": ">=22.15"
   },
   "scripts": {
-    "dev": "tsx watch src/main.ts",
     "build": "tsc -p tsconfig.json",
-    "start": "node dist/antigravity-reporter/src/main.js",
-    "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "devDependencies": {
     "@types/node": "^24.19.2",
-    "tsx": "^4.23.15",
-    "typescript": "^5.9.3",
-    "vitest": "^5.0.5"
+    "typescript": "^5.9.3"
   }
 }

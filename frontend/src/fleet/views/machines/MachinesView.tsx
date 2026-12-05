@@ -10,10 +10,10 @@ import { ADD_MACHINE_HASH, hashFor, wantsAddMachine } from "../../../route";
 import { IconChevron, osLogo } from "../../components/Icons";
 import { fmtAge, fmtClock, fmtDay, plural } from "../../format";
 import { sharedNames, shortId } from "../../groups";
-import { PROVIDER } from "../../provider";
+import { providerInfo } from "../../provider";
 import { adminApi } from "../../respondApi";
 import { scopedMachines } from "../../shell/filter";
-import type { MachineView, Provider, SessionView } from "../../types";
+import type { MachineView, SessionView } from "../../types";
 import { Dots } from "../../ui/Dots";
 import { StationWord, type StationKind } from "../../ui/Station";
 import { Unknown } from "../../ui/Unknown";
@@ -90,13 +90,15 @@ function useAddDialog(): [boolean, (open: boolean) => void] {
   return [open, set];
 }
 
-const PROVIDERS: readonly Provider[] = ["claude", "codex", "antigravity"];
+/** The reporters whose versions a machine row keeps (MachineView.reporters), in the column's order. */
+type Reporter = keyof MachineView["reporters"];
+const REPORTERS: readonly Reporter[] = ["claude", "codex", "antigravity"];
 
 /**
  * A reporter its live sessions show outside the server's range (MachineView.reporters): "outdated" or "newer"; else null. A
  * version no live session reports is stale, so it never warns.
  */
-const offRange = (m: MachineView, p: Provider): "outdated" | "newer" | null => {
+const offRange = (m: MachineView, p: Reporter): "outdated" | "newer" | null => {
   const r = m.reporters[p];
   return r?.live && (r.compat === "outdated" || r.compat === "newer") ? r.compat : null;
 };
@@ -122,7 +124,7 @@ export function problemCount(machines: readonly MachineView[], live: readonly Se
   const recent = lastHour(refusals, serverTime);
   const onMachines = machines.reduce((n, m) => {
     const h = healthOf(m, live, recent);
-    return n + PROVIDERS.filter((p) => offRange(m, p)).length + (h.hooks.off > 0 ? 1 : 0) + (h.refused.length > 0 ? 1 : 0);
+    return n + REPORTERS.filter((p) => offRange(m, p)).length + (h.hooks.off > 0 ? 1 : 0) + (h.refused.length > 0 ? 1 : 0);
   }, 0);
   return onMachines + (noMachine(recent, machines).length > 0 ? 1 : 0);
 }
@@ -171,7 +173,7 @@ export function MachineName({ m, shared }: { m: MachineView; shared: boolean }) 
   );
 }
 
-const REPORTER: Record<Provider, string> = { claude: "Claude plugin", codex: "Codex reporter", antigravity: "Antigravity reporter" };
+const REPORTER: Record<Reporter, string> = { claude: "Claude plugin", codex: "Codex reporter", antigravity: "Antigravity reporter" };
 
 /** A version as the table shows it, its release number ("0.1.0" of "0.1.0-sim"); the whole one is in its title. */
 const release = (v: string): string => /^\d+\.\d+\.\d+/.exec(v)?.[0] ?? v;
@@ -181,10 +183,10 @@ const release = (v: string): string => /^\d+\.\d+\.\d+/.exec(v)?.[0] ?? v;
  * session reports muted as "last reported"; under them, the Codex daemon's.
  */
 function Versions({ m }: { m: MachineView }) {
-  const version = (p: Provider) => {
+  const version = (p: Reporter) => {
     const r = m.reporters[p];
     if (!r) return null;
-    const { Logo } = PROVIDER[p];
+    const { Logo } = providerInfo(p);
     const off = offRange(m, p);
     const why = off === "outdated" ? ": older than this server supports" : off === "newer" ? ": newer than this server supports; update the server" : "";
     return (
@@ -196,8 +198,8 @@ function Versions({ m }: { m: MachineView }) {
       </span>
     );
   };
-  const reporters = PROVIDERS.map(version);
-  if (!reporters.some(Boolean) && !m.codexDaemon) return <Unknown reason="No Claude, Codex or Antigravity reporter version reported" />;
+  const reporters = REPORTERS.map(version);
+  if (!reporters.some(Boolean) && !m.codexDaemon) return <Unknown reason="No Claude or Codex reporter version reported" />;
   return (
     <>
       {reporters.some(Boolean) ? <Dots items={reporters} /> : null}
@@ -219,12 +221,10 @@ function Hooks({ m, hooks }: { m: MachineView; hooks: MachineHealth["hooks"] }) 
 /** The commands for a machine, its problems named on the ones that fix them. */
 function Detail({ m, health, now, hour }: { m: MachineView; health: MachineHealth; now: number; hour: number }) {
   const os = osOf(m.os);
-  // A machine whose versions are unknown gets Claude and Codex commands; known reporters get their own.
-  const noneKnown = m.reporters.claude === null && m.reporters.codex === null && m.reporters.antigravity === null;
-  const claude = m.reporters.claude !== null || noneKnown;
-  const codex = m.reporters.codex !== null || noneKnown;
-  const antigravity = m.reporters.antigravity !== null;
-  const outdated = PROVIDERS.filter((p) => offRange(m, p) === "outdated").map((p) => REPORTER[p]);
+  // A machine whose versions are unknown gets both harnesses' commands.
+  const claude = m.reporters.claude !== null || m.reporters.codex === null;
+  const codex = m.reporters.codex !== null || m.reporters.claude === null;
+  const outdated = REPORTERS.filter((p) => offRange(m, p) === "outdated").map((p) => REPORTER[p]);
   const notes: Record<string, string | null> = {
     check: m.state === "silent" || m.state === "restart" ? STATE[m.state].word : null,
     update: outdated.length ? `${outdated.join(", ")} outdated` : null,
@@ -237,7 +237,7 @@ function Detail({ m, health, now, hour }: { m: MachineView; health: MachineHealt
         <h3 className="mc-h3">
           {`Run on ${m.name}, in its clone`} <span className="mc-meta">{OS_NAME[os]}</span>
         </h3>
-        {machineCommands(os, claude, codex, antigravity).map((c) => (
+        {machineCommands(os, claude, codex).map((c) => (
           // The machine's own state ("Claude plugin outdated"), then what to know before running it.
           <Command key={c.key} label={c.label} note={[notes[c.key], c.note].filter(Boolean).join("; ")} text={c.text} />
         ))}

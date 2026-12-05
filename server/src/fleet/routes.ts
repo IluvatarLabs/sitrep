@@ -8,7 +8,7 @@ import { setNewest, type Fleet } from './fleet.js';
 import { checkReporter, serverBuild, serverVersion, supportFor } from './compat.js';
 import { GROUP_KEYS, HISTORY_IDS, LIMITS, MACHINE_HEADER, MACHINE_ID, MAIN_LOOP, sessionKey, TOKEN_HEADER, validateReport, VIEW_GATED, type GroupKey, type RefusalView, type Report, type ReportReply, type SettingsBody } from './protocol.js';
 import { FILTER_WORDS, type HistoryFilter } from './history.js';
-import { apiRequestsOf } from './telemetry.js';
+import { apiRequestsOf, attributesOf, field, list, str } from './telemetry.js';
 import { MAX_TRACES, protobuf, replyOf, resourceSpansOf, sessionsOf, statusOf, type Codec, type TraceState } from './otel.js';
 import { rowView } from './db.js';
 import { everyOf, type ActivityReply } from './activity.js';
@@ -222,6 +222,35 @@ function historyQuery(q: Request['query'], today: string): HistoryQuery | Refuse
   return { day, to, from: first.from, until: last.until, page: page ?? 1, pageSize: size ?? HISTORY_PAGE.fallback, machines, filter, group };
 }
 
+const LOG_SERVICE_ATTR = new Set(['service.name']);
+const LOG_EVENT_ATTR = new Set(['event.name']);
+
+/**
+ * True when an OTLP/HTTP JSON logs body is demonstrably from a non-Claude OTel exporter (such as VS Code Copilot Chat sharing
+ * one OTLP base endpoint with `/v1/traces`): at least one resourceLogs entry, every resource names a non-empty non-Claude
+ * `service.name`, and no scope or log record names `claude_code.` or `api_request`. Ambiguous or Claude payloads return false
+ * so a misconfigured Claude Code telemetry setup still fails loudly with 400 and shows in Machines.
+ */
+function isNonClaudeLogs(body: unknown): boolean {
+  const resources = list(field(body, 'resourceLogs'));
+  if (resources.length === 0) return false;
+  for (const rl of resources) {
+    const service = str(attributesOf(field(rl, 'resource'), LOG_SERVICE_ATTR).get('service.name'), LIMITS.short)?.trim();
+    if (!service || service.toLowerCase().includes('claude')) return false;
+    for (const sl of list(field(rl, 'scopeLogs'))) {
+      const scope = field(field(sl, 'scope'), 'name');
+      if (typeof scope === 'string' && scope.toLowerCase().includes('claude_code')) return false;
+      for (const lr of list(field(sl, 'logRecords'))) {
+        const rawBody = field(field(lr, 'body'), 'stringValue');
+        const rawEvent = attributesOf(lr, LOG_EVENT_ATTR).get('event.name')?.stringValue;
+        if (typeof rawBody === 'string' && rawBody.toLowerCase().startsWith('claude_code.')) return false;
+        if (typeof rawEvent === 'string' && (rawEvent === 'api_request' || rawEvent.toLowerCase().startsWith('claude_code.'))) return false;
+      }
+    }
+  }
+  return true;
+}
+
 /** Settings' server facts when the start-up code gives none (tests). */
 const NO_SERVER_FACTS: ServerFacts = { host: '', port: 0, allowedHosts: [], logLevel: '' };
 
@@ -326,8 +355,18 @@ export function createFleetRouter(fleet: Fleet, { token = null, logger = silentL
       telemetryRefusal(req, status, reason);
       refuse(res, status, reason, '$');
     };
-    if (!req.is('application/json')) return turnAway(415, 'expected OTLP/HTTP JSON (protocol http/json)');
-    const machineId = req.get(MACHINE_HEADER) ?? '';
+    if (!req.is('application/json')) {
+      // Protobuf logs are not read, so whether they are Claude Code's or another app's sharing the endpoint is not known.
+      const why = 'expected OTLP/HTTP JSON (protocol http/json)';
+      const from = machineIn(undefined, req.get(MACHINE_HEADER)).machineId ?? sourceAddress(req.ip);
+      telemetryRefusal(req, 415, why, () => logger.warn(`sitrep: refused OpenTelemetry logs from ${from} (HTTP 415): ${why}`));
+      return refuse(res, 415, why, '$');
+    }
+    const rawMachine = req.get(MACHINE_HEADER);
+    // Exporters sharing one OTLP base endpoint (e.g. VS Code Copilot Chat) also POST non-Claude logs here without MACHINE_HEADER;
+    // ignore them silently only when every resource is demonstrably non-Claude, so a broken Claude Code config still fails loudly.
+    if (rawMachine === undefined && isNonClaudeLogs(req.body)) return void res.json({});
+    const machineId = rawMachine ?? '';
     if (!MACHINE_ID.test(machineId)) return turnAway(400, `missing or bad ${MACHINE_HEADER}`);
     const { requests, rejected } = apiRequestsOf(req.body, fleet.now());
     try {

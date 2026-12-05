@@ -1,5 +1,5 @@
 // An app's OpenTelemetry traces: a model request is priced with its cached tokens taken out of its input, once however often its
-// export is resent; a failed tool call is a failed call with an issue, counted once in the run of failures; and a trace whose
+// export is resent or its app reports it twice; a failed tool call is a failed call with an issue, counted once in the run of failures; and a trace whose
 // agent span alone names its conversation, arriving last, moves into that conversation with its rows and spend, counted once.
 import { describe, expect, it } from 'vitest';
 import express from 'express';
@@ -28,24 +28,70 @@ describe('OpenTelemetry traces', () => {
     const app = express().use('/api/fleet', createFleetRouter(fleet, { token: SECRET }));
     const post = (body: object) => request(app).post('/api/fleet/v1/traces').set(TOKEN_HEADER, SECRET).send(body);
     // The model call and the failed tool call end first; their agent span, the trace's root and the only span to name the
-    // conversation (as opentelemetry-util-genai sets it), comes in a later export.
+    // conversation (as opentelemetry-util-genai sets it), comes in a later export. The model call holds a span of its own that
+    // reports the same response, as Goose's does: one request. The tool call holds its own failed execution step, which names
+    // the tool but no operation, as Qwen Code's does: one call, one failure.
+    const chat: [string, string | number][] = [['gen_ai.operation.name', 'chat'], ['gen_ai.response.model', 'model-x'], ['gen_ai.response.id', 'resp-1'], ['gen_ai.usage.input_tokens', 1200], ['gen_ai.usage.cache_read.input_tokens', 1000], ['gen_ai.usage.output_tokens', 40]];
     const calls = exportOf(
-      span('00f067aa0ba902b7', 'b7ad6b7169203331', [['gen_ai.operation.name', 'chat'], ['gen_ai.response.model', 'model-x'], ['gen_ai.usage.input_tokens', 1200], ['gen_ai.usage.cache_read.input_tokens', 1000], ['gen_ai.usage.output_tokens', 40]]),
+      span('00f067aa0ba902ba', '00f067aa0ba902b7', chat),
+      span('00f067aa0ba902b7', 'b7ad6b7169203331', chat),
+      // Inside it too, a request that reports another response with the same figures: a request of its own, priced.
+      span('00f067aa0ba902bb', '00f067aa0ba902b7', chat.map(([k, v]): [string, string | number] => [k, k === 'gen_ai.response.id' ? 'resp-2' : v])),
+      span('00f067aa0ba902b9', '00f067aa0ba902b8', [['gen_ai.tool.name', 'lookup_order']], true),
       span('00f067aa0ba902b8', 'b7ad6b7169203331', [['gen_ai.operation.name', 'execute_tool'], ['gen_ai.tool.name', 'lookup_order'], ['error.type', 'HTTPError']], true),
     );
     expect((await post(calls)).body).toEqual({});
     await post(calls); // The exporter resends it.
     expect(fleet.liveViews()).toEqual([expect.objectContaining({ nativeId: TRACE, status: 'running', toolFailures: 1 })]);
     await post(exportOf(span('b7ad6b7169203331', null, [['gen_ai.operation.name', 'invoke_agent'], ['gen_ai.agent.name', 'Support Agent'], ['gen_ai.conversation.id', 'conv-1']])));
-    // 200 uncached × $2 + 1,000 cache reads × $0.50 + 40 × $10, per million: $0.0013, in the conversation alone.
+    // Two requests, each 200 uncached × $2 + 1,000 cache reads × $0.50 + 40 × $10, per million: $0.0026, in the conversation alone.
     const views = fleet.liveViews();
     expect(views).toHaveLength(1);
     const [view] = views;
-    expect(view).toMatchObject({ nativeId: 'conv-1', name: 'Support Agent', provider: 'support-bot', status: 'waiting', waitReason: 'idle', toolFailures: 0, costUsd: expect.closeTo(0.0013, 9) });
-    expect(view?.record).toMatchObject({ turns: 1, requests: 1, toolCalls: 1, knownCalls: 1, failedCalls: 1 });
-    expect(fleet.kpis().costToday).toBeCloseTo(0.0013, 9);
+    expect(view).toMatchObject({ nativeId: 'conv-1', name: 'Support Agent', provider: 'support-bot', status: 'waiting', waitReason: 'idle', toolFailures: 0, costUsd: expect.closeTo(0.0026, 9) });
+    expect(view?.record).toMatchObject({ turns: 1, requests: 2, toolCalls: 1, knownCalls: 1, failedCalls: 1 });
+    expect(fleet.kpis().costToday).toBeCloseTo(0.0026, 9);
     expect(fleet.rows(view!.id, {}).rows.find((r) => r.kind === 'turn')).toMatchObject({ t1: T0 + 1000, end: 'answer' });
     expect(fleet.issues('all', false, true).issues).toEqual([expect.objectContaining({ tool: 'lookup_order', calls: 1 })]);
+    fleet.close();
+  });
+
+  it('reads gen_ai.response.finish_reasons as an array or string fallback and prices >200K Gemini spans at the long tier', async () => {
+    const set = (input: number, output: number) => ({ input, output, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 });
+    const prices = new Pricing({ 'gemini-3.1-pro-preview': { label: 'G', std: set(2, 12), long: set(4, 18) }, 'claude-sonnet-4-6': { label: 'S', std: set(3, 15) } });
+    const fleet = new Fleet(new FleetDb(openDb(':memory:')), TEST_CONFIG, prices, () => T0 + 2000);
+    const app = express().use('/api/fleet', createFleetRouter(fleet, { token: SECRET }));
+    const post = (body: object) => request(app).post('/api/fleet/v1/traces').set(TOKEN_HEADER, SECRET).send(body);
+    const rawSpan = (spanId: string, attributes: unknown[]) => ({
+      traceId: TRACE, spanId, name: 'chat', startTimeUnixNano: nanos(T0), endTimeUnixNano: nanos(T0 + 500), attributes,
+    });
+    const res = await post(exportOf(
+      // Goose encodes finish_reasons as a JSON-serialized string array; >200K Gemini prompt triggers long-tier pricing ($4/M).
+      rawSpan('00f067aa0ba90301', [
+        kv('gen_ai.operation.name', 'chat'), kv('gen_ai.response.model', 'gemini-3.1-pro-preview'),
+        kv('gen_ai.usage.input_tokens', 250_000), kv('gen_ai.usage.output_tokens', 0),
+        kv('gen_ai.response.finish_reasons', '["stop"]'),
+      ]),
+      // Standard OTel arrayValue.
+      rawSpan('00f067aa0ba90302', [
+        kv('gen_ai.operation.name', 'chat'), kv('gen_ai.response.model', 'claude-sonnet-4.6'),
+        kv('gen_ai.usage.input_tokens', 1000), kv('gen_ai.usage.output_tokens', 100),
+        { key: 'gen_ai.response.finish_reasons', value: { arrayValue: { values: [{ stringValue: 'tool_calls' }] } } },
+      ]),
+      // Bare string and empty JSON array fallbacks.
+      rawSpan('00f067aa0ba90303', [kv('gen_ai.operation.name', 'chat'), kv('gen_ai.response.model', 'gemini-4-neon'), kv('gen_ai.response.finish_reasons', 'end_turn')]),
+      rawSpan('00f067aa0ba90304', [kv('gen_ai.operation.name', 'chat'), kv('gen_ai.response.model', 'gemini-4-neon'), kv('gen_ai.response.finish_reasons', '[]')]),
+    ));
+    expect(res.status).toBe(200);
+    const [view] = fleet.liveViews();
+    expect(view).toBeDefined();
+    const byId = new Map(fleet.rows(view!.id, {}).rows.map((r) => [r.id, r]));
+    expect(byId.get('00f067aa0ba90301')?.stop).toBe('stop');
+    expect(byId.get('00f067aa0ba90302')?.stop).toBe('tool_calls');
+    expect(byId.get('00f067aa0ba90303')?.stop).toBe('end_turn');
+    expect(byId.get('00f067aa0ba90304')?.stop).toBeNull();
+    // 250k Gemini 3.1 Pro long input ($1.00) + 1k input ($0.003) + 100 output ($0.0015) on claude-sonnet-4.6 = $1.0045.
+    expect(view?.costUsd).toBeCloseTo(1.0045, 6);
     fleet.close();
   });
 });

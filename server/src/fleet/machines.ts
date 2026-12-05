@@ -11,7 +11,7 @@ import {
   type AgentView,
   type MachineState,
   type MachineView,
-  type Provider,
+  type ProviderName,
   type ProviderRateLimits,
   type RateLimit,
   type Report,
@@ -21,9 +21,10 @@ import {
 } from './protocol.js';
 
 /**
- * What one accepted report says about its machine. Only the report's own reporter's version is set, so the other reporter's
- * stays. The Codex daemon's version comes only from the codex-reporter, which leaves it out when no daemon runs. A reporter of any
- * other provider has no version column: it notes only that the machine reported.
+ * What one accepted report says about its machine. Only the report's own reporter's version is set, so the others' stay. The
+ * Codex daemon's version comes only from the codex-reporter, which leaves it out when no daemon runs. An antigravity-reporter's
+ * version is kept too (migration 17), so a machine still running one shows it. A reporter of any other provider has no version
+ * column: it notes only that the machine reported.
  */
 export function machineNote(r: Report, now: number): Pick<MachineRow, 'id' | 'name' | 'os' | 'last_report_at'> & Partial<MachineRow> {
   const base = { id: r.machine.id, name: r.machine.name, os: r.machine.os, last_report_at: now };
@@ -43,7 +44,7 @@ const WORST_FIRST: readonly ReporterCompat[] = ['outdated', 'newer', 'unknown', 
  * One reporter on a machine (ReporterVersion): its live sessions there, the worst compat among them with that session's version;
  * with none live, the version the machine last reported, judged against the range; null when it never reported from there.
  */
-function reporterOn(provider: Provider, lastReported: string | null, sessions: readonly LiveSession[]): ReporterVersion | null {
+function reporterOn(provider: ProviderName, lastReported: string | null, sessions: readonly LiveSession[]): ReporterVersion | null {
   const mine = sessions.filter((s) => s.provider === provider);
   const worst = WORST_FIRST.flatMap((compat) => mine.filter((s) => s.compat === compat))[0];
   if (worst) return { version: worst.reporterVersion, compat: worst.compat, live: true };

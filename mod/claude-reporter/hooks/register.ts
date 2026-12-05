@@ -92,10 +92,14 @@ interface Runtime {
   reporter: Report['reporter'];
   /**
    * The app an Agent SDK host named itself by (clientAppName), for a session with no surface of Claude Code's; null in a
-   * terminal or other surface, and for a host that names none. That app is the session's client: its person's window.
+   * terminal or other surface, for a host that names none, and for a run started from inside a Claude Code session, which
+   * inherits the name (nestedRun). That app is the session's client: its person's window.
    */
   client: string | null;
-  /** False for a `claude -p` run and an SDK host that names no app: no person's client is on it, so it never answers. */
+  /**
+   * False for a `claude -p` run, an SDK host that names no app, and a run started from inside a session (nestedRun): no
+   * person's client is on it, so it never answers.
+   */
   interactive: boolean;
   /** This machine, sent with every report; null while its id cannot be read, so retried until it can (thisMachine). */
   machine: MachineInfo | null;
@@ -142,6 +146,8 @@ interface OpenAsk {
   announcing: Promise<number>;
   /** For a tool: the answer the PermissionRequest hook returned. */
   answered: Delivery | null;
+  /** The app the session's person answers it in (Runtime.client), null in a terminal: how the app answered a tool is not known. */
+  app: string | null;
   /**
    * For a plan: the approval taken for the PermissionRequest hook, the waits for one, and whether it was reported not taken or
    * the hooks beneath that hook decided (then whatever the terminal does next is the terminal's).
@@ -268,8 +274,7 @@ const passOn = <E, R>(_$: Engine, e: E, next: (e: E) => R): R => next(e);
 // ---- what the session says of answering -------------------------------------------------------------------------------
 
 /** What the session says of answering in its reports; sent at level `off` too, so the dashboard can say so. */
-const respondState = (r: Runtime): RespondInfo =>
-  respondInfo(opts.respond, { activityFeed: opts.activityFeed, interactive: r.interactive, permissionHooks: answering.permissionHooks, hostApp: r.client !== null });
+const respondState = (r: Runtime): RespondInfo => respondInfo(opts.respond, { activityFeed: opts.activityFeed, interactive: r.interactive, permissionHooks: answering.permissionHooks });
 
 /** Whether the mod takes this kind of answer now: its own switches and the server's last word. */
 const takes = (r: Runtime | null, kind: RespondKind): boolean => !!r && r.transport.respond && !r.state.ended && respondState(r).accepts.includes(kind);
@@ -801,7 +806,7 @@ async function announceAsk($: Engine, a: OpenAsk): Promise<number> {
 
 /** An ask opened under the session's id and announced; the next report carries it. Nothing waits on the announce here. */
 function openAsk($: Engine, r: Runtime, ask: Ask, questions?: OpenAsk['questions']): OpenAsk {
-  const a: OpenAsk = { ask, sessionId: r.state.id, done: false, listening: true, announced: false, announcing: Promise.resolve(0), answered: null, approval: null, approvalWaits: [], notTaken: false, handedBack: false, questions };
+  const a: OpenAsk = { ask, sessionId: r.state.id, done: false, listening: true, announced: false, announcing: Promise.resolve(0), answered: null, app: r.client, approval: null, approvalWaits: [], notTaken: false, handedBack: false, questions };
   answering.asks.set(ask.id, a);
   touch(r);
   a.announcing = announceAsk($, a);
@@ -1116,7 +1121,10 @@ function toolAskEnded(id: string, res: CallResult | undefined): boolean {
   // The dashboard's own Deny is known by the message it sent.
   const sentDeny = d !== null && d.kind !== 'allow-once' ? toolDecision(asDecision(d)).decision : null;
   const denied = toolDenied(res, sentDeny !== null && 'message' in sentDeny ? sentDeny.message : undefined);
-  const terminalSaid = { answer: denied ? 'denied' : 'allowed' };
+  // Claude Code gives a plugin no flag for a refusal (not on the call's result, the transcript's, nor `turn.complete`; its
+  // PermissionDenied hook fires only for auto mode's classifier, 2.1.337), and an app refuses in its own words, which end the
+  // call as an error like a tool's own failure: what an app answered is not claimed either way.
+  const terminalSaid = { answer: a.app !== null ? null : denied ? 'denied' : 'allowed' };
   endRace(a);
   if (d === null) {
     queueAskClose(a, 'terminal', terminalSaid);
@@ -1188,12 +1196,21 @@ function clientAppName(value: string | undefined): string | null {
   return name === '' ? null : name;
 }
 
+/**
+ * Whether this run was started from inside a Claude Code session, as Claude Code itself decides it (2.1.335's `qz`:
+ * `Boolean(CLAUDE_CODE_CHILD_SESSION || CLAUDECODE)`, which it sets in every shell and process it starts). Such a run, a
+ * `claude -p`, a `claude --bg` job or an SDK script a session's tool started, inherits the app name of an app that hosts the
+ * session above it, yet nobody is on it, so it is never that app's session: it stays headless and takes no answers. The cost:
+ * an app itself launched from inside a Claude Code shell (a dev run of Poly from a terminal session) reads headless too.
+ */
+const nestedRun = (childSession: string | undefined, claudeCode: string | undefined): boolean => Boolean(childSession || claudeCode);
+
 /** session.start, also after a hot reload: builds the state, registers /sitrep and the plan tool, starts the timers. */
 async function sessionStarted($: Engine, e: { cwd: string; surface: string | null }): Promise<void> {
   rt?.stopTimers();
   const now = nowMs();
   // What the session says of itself, each read with its own fallback.
-  const [id, model, root, repo, engine, usage, sessionKind, sdkClient] = await Promise.all([
+  const [id, model, root, repo, engine, usage, sessionKind, sdkClient, childSession, claudeCode] = await Promise.all([
     quietly(() => $.session.id(), `unknown-${now}`),
     quietly<string | null>(() => $.session.model(), null),
     quietly<string | null>(() => $.session.root(), e.cwd),
@@ -1204,8 +1221,11 @@ async function sessionStarted($: Engine, e: { cwd: string; surface: string | nul
     quietly(() => $.env.get('CLAUDE_CODE_SESSION_KIND'), undefined),
     // Set by an Agent SDK host that names its app (clientAppName); read only where Claude Code draws on no surface.
     quietly(() => $.env.get('CLAUDE_AGENT_SDK_CLIENT_APP'), undefined),
+    // Set by Claude Code in everything it starts: a run started from inside a session (nestedRun).
+    quietly(() => $.env.get('CLAUDE_CODE_CHILD_SESSION'), undefined),
+    quietly(() => $.env.get('CLAUDECODE'), undefined),
   ]);
-  const client = e.surface === null ? clientAppName(sdkClient) : null;
+  const client = e.surface === null && !nestedRun(childSession, claudeCode) ? clientAppName(sdkClient) : null;
   const prev = rt;
   // A reload under the same id keeps what it knew of the session; a new id starts over.
   const same = prev !== null && prev.state.id === id;

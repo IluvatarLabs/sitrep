@@ -5,6 +5,7 @@
 // session is drawn as text nodes; the plan's markdown goes through the shared renderer. Styles: shell/answer.css.
 import { useId, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
 import { isKnownProvider, PLAN_MODES } from "../../../../server/src/fleet/protocol";
+import type { Place } from "../provider";
 import { cleanLabel, countWord, grantsForTurn, pickedLabels, PLAN_LABELS, TURN_GRANT } from "../respond";
 import type { AskDetail, AskQuestion, PlanMode, ProviderName, QuestionAnswer } from "../types";
 import { Markdown } from "./Markdown";
@@ -96,7 +97,7 @@ function ReviewStep({ questions, drafts, agent }: { questions: AskQuestion[]; dr
 }
 
 /** One question's tab: its options (radios, or checkboxes for several answers), a typed answer where taken, and a preview. */
-function QuestionStep({ q, tab, draft, groupId, onDraft }: { q: AskQuestion; tab: number; draft: Draft; groupId: string; onDraft: (d: Draft) => void }) {
+function QuestionStep({ q, tab, draft, groupId, place, onDraft }: { q: AskQuestion; tab: number; draft: Draft; groupId: string; place: Place; onDraft: (d: Draft) => void }) {
   const picked = draft !== null && "options" in draft ? draft.options : [];
   const typing = draft !== null && "other" in draft;
   const typed = draft !== null && "other" in draft ? draft.other : "";
@@ -153,7 +154,7 @@ function QuestionStep({ q, tab, draft, groupId, onDraft }: { q: AskQuestion; tab
               />
             </label>
           )}
-          {!offerTyped && q.options.length === 0 && <p className="answer-note">This question takes no answer from here. Answer it in its terminal.</p>}
+          {!offerTyped && q.options.length === 0 && <p className="answer-note">This question takes no answer from here. Answer it in {place.its}.</p>}
         </fieldset>
         {preview && (
           <div className="answer-preview">
@@ -166,7 +167,7 @@ function QuestionStep({ q, tab, draft, groupId, onDraft }: { q: AskQuestion; tab
   );
 }
 
-export function QuestionForm(props: { detail: AskDetail; app: string; agent: string; tab: number; drafts: Draft[]; onTab: (n: number) => void; onDraft: (i: number, d: Draft) => void; onSubmit: () => void; busy: boolean }) {
+export function QuestionForm(props: { detail: AskDetail; place: Place; app: string; agent: string; tab: number; drafts: Draft[]; onTab: (n: number) => void; onDraft: (i: number, d: Draft) => void; onSubmit: () => void; busy: boolean }) {
   const { tab, drafts, onTab } = props;
   const groupId = useId();
   const questions = props.detail.ask.questions ?? [];
@@ -211,7 +212,7 @@ export function QuestionForm(props: { detail: AskDetail; app: string; agent: str
           {reviewing ? (
             <ReviewStep questions={questions} drafts={drafts} agent={props.agent} />
           ) : (
-            <QuestionStep q={questions[tab]!} tab={tab} draft={drafts[tab] ?? null} groupId={groupId} onDraft={(d) => props.onDraft(tab, d)} />
+            <QuestionStep q={questions[tab]!} tab={tab} draft={drafts[tab] ?? null} groupId={groupId} place={props.place} onDraft={(d) => props.onDraft(tab, d)} />
           )}
         </div>
       </div>
@@ -240,8 +241,8 @@ const PLAN_NOTES: Record<PlanMode, string> = {
   default: "Edits need your approval.",
 };
 
-export function PlanForm(props: { detail: AskDetail; app: string; agent: string; backOnly: boolean; approvedIn: string | null; choice: PlanChoice; feedback: string; onChoice: (c: PlanChoice) => void; onFeedback: (t: string) => void; onSubmit: () => void; busy: boolean }) {
-  const { app, agent, backOnly, approvedIn, onChoice } = props;
+export function PlanForm(props: { detail: AskDetail; place: Place; app: string; agent: string; backOnly: boolean; choice: PlanChoice; feedback: string; onChoice: (c: PlanChoice) => void; onFeedback: (t: string) => void; onSubmit: () => void; busy: boolean }) {
+  const { place, app, agent, backOnly, onChoice } = props;
   const radioName = `${useId()}-plan`;
   const plan = props.detail.ask.plan;
   // A session that can only send a plan back has "keep planning" as its one choice.
@@ -263,20 +264,11 @@ export function PlanForm(props: { detail: AskDetail; app: string; agent: string;
       <span className="answer-opt-desc">{PLAN_NOTES[mode]}</span>
     </label>
   ));
-  // Shown when the session takes plan feedback but not plan approval (`respond.accepts`): its permission hooks do not run, or
-  // it runs in an app that sets its plan mode itself (`approvedIn`, respond.ts planApprovedIn).
+  // Shown when the session takes plan feedback but not plan approval (`respond.accepts`): its permission hooks do not run.
   const ways = backOnly ? (
     <>
       <p className="answer-note">
-        {approvedIn !== null ? (
-          <>
-            This session runs in {approvedIn}, which sets its plan mode itself, so an approval from here would not hold there. Approve the plan in {approvedIn}, or send it back from here.
-          </>
-        ) : (
-          <>
-            This session can't take an approval from the dashboard, because {app} doesn't run the reporter's permission hooks on this computer, as where an organization manages {app}. Approve the plan in the terminal, or send it back from here.
-          </>
-        )}
+        This session can't take an approval from the dashboard, because {app} doesn't run the reporter's permission hooks on this computer, as where an organization manages {app}. Approve the plan in {place.the}, or send it back from here.
       </p>
       <fieldset className="answer-opts" aria-label="Plan feedback">
         {keepOption}
@@ -299,7 +291,7 @@ export function PlanForm(props: { detail: AskDetail; app: string; agent: string;
         </div>
         {ways}
       </div>
-      <FormFoot note="Editing the plan text is only in the terminal.">
+      <FormFoot note={place.app ? "Editing the plan text isn't offered here." : "Editing the plan text is only in the terminal."}>
         <button className="ui-button ui-button--primary" type="button" disabled={props.busy} onClick={props.onSubmit}>
           {keeping ? "Send feedback" : "Approve plan"}
         </button>
@@ -362,10 +354,10 @@ function otherFields(input: Record<string, unknown>, shown: ReadonlySet<string>)
 
 /**
  * Why only Deny is offered, for every ask whose `tool.cut` is set. A reporter sets it for a request cut short, redacted or
- * incomplete, and also for one shown in full that only the terminal may allow, so the sentence claims only what both
- * share.
+ * incomplete, and also for one shown in full that only the terminal (or the app that runs the session) may allow, so the
+ * sentence claims only what both share.
  */
-const DENY_ONLY = "This request can only be allowed in the terminal. You can still deny it from here.";
+const denyOnly = (place: Place): string => `This request can only be allowed in ${place.the}. You can still deny it from here.`;
 
 /**
  * What a Deny does, from the ask's own flags, never the provider: told no and going on, unless `denyStopsTurn`
@@ -377,7 +369,7 @@ function denyWords(tool: AskDetail["ask"]["tool"], agent: string): string {
   return tool?.denyWholeStep ? `${stops} ${agent} also denies the other requests it is waiting on from the same step.` : stops;
 }
 
-export function PermissionForm(props: { detail: AskDetail; provider: ProviderName; agent: string; allow: boolean; reason: string; onAllow: (allow: boolean) => void; onReason: (t: string) => void; onSubmit: (allow: boolean) => void; busy: boolean }) {
+export function PermissionForm(props: { detail: AskDetail; place: Place; provider: ProviderName; agent: string; allow: boolean; reason: string; onAllow: (allow: boolean) => void; onReason: (t: string) => void; onSubmit: (allow: boolean) => void; busy: boolean }) {
   const { agent, onAllow } = props;
   const radioName = `${useId()}-perm`;
   const tool = props.detail.ask.tool;
@@ -428,7 +420,7 @@ export function PermissionForm(props: { detail: AskDetail; provider: ProviderNam
         ) : null}
         {why && <p className="answer-cmd-detail">{why}</p>}
         {grantRoot && <p className="answer-cmd-detail answer-mono">Also asks to allow writes under {grantRoot} for the rest of the session.</p>}
-        {cut && <p className="answer-note">{DENY_ONLY}</p>}
+        {cut && <p className="answer-note">{denyOnly(props.place)}</p>}
         <fieldset className="answer-opts" aria-label="Decision">
           {cut ? null : (
             <label className="answer-opt">
@@ -447,7 +439,7 @@ export function PermissionForm(props: { detail: AskDetail; provider: ProviderNam
           </label>
         </fieldset>
       </div>
-      <FormFoot note={`"Always allow" changes the session's rules, so it is only in the terminal.`}>
+      <FormFoot note={`"Always allow" changes the session's rules, so it is only in ${props.place.the}.`}>
         <button className={allowing ? "ui-button ui-button--primary" : "ui-button"} type="button" disabled={props.busy} onClick={() => props.onSubmit(allowing)}>
           {allowing ? allowLabel : "Deny"}
         </button>

@@ -24,22 +24,16 @@ function setup() {
 }
 
 describe('POST /api/fleet/report', () => {
-  it('stores all known reporters’ reports under Admin and answers with the range of the report’s own reporter', async () => {
+  it('stores both reporters’ reports under Admin and answers with the range of the report’s own reporter', async () => {
     const { fleet, app } = setup();
-    for (const provider of ['claude', 'codex', 'antigravity'] as const) {
+    for (const provider of ['claude', 'codex'] as const) {
       const r = fixture(provider);
       const res = await request(app).post('/api/fleet/report').set(TOKEN_HEADER, SECRET).send(r);
       expect(res.status).toBe(200);
       expect(res.body).toMatchObject({ ok: true, sessionId: r.session.id, ackedEvents: r.events.length, reporterSupport: REPORTER_SUPPORT[r.reporter.name], reporterCompat: 'ok' });
       expect(fleet.view(sessionKey(r.session.id, r.machine.id))).toMatchObject({ provider, owner: 'Admin', machine: r.machine });
     }
-    expect(fleet.machines().map((m) => m.id).sort()).toEqual([fixture('claude').machine.id, fixture('codex').machine.id, fixture('antigravity').machine.id].sort());
-    const agy = fixture('antigravity');
-    const agyView = fleet.view(sessionKey(agy.session.id, agy.machine.id));
-    expect(agyView?.resumeCommand).toBe(`cd ${agy.session.cwd} && agy --resume ${agy.session.id}`);
-    expect(agyView?.forkCommand).toBeNull();
-    const agyMachine = fleet.machines().find((m) => m.id === agy.machine.id);
-    expect(agyMachine?.reporters.antigravity).toMatchObject({ version: agy.reporter.version, compat: 'ok', live: true });
+    expect(fleet.machines().map((m) => m.id).sort()).toEqual([fixture('claude').machine.id, fixture('codex').machine.id].sort());
     fleet.close();
   });
 

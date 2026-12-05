@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ICONS, Q } from "../components/RespondForms";
 import { fmtSpan } from "../format";
+import { capPlace, placeOf, type Place } from "../provider";
 import { ASK_WORD, clockOf, deliverySummary } from "../respond";
 import { RespondError } from "../respondApi";
 import { APP_NAME, type AskDetail, type AskSummary, type SessionView } from "../types";
@@ -41,13 +42,16 @@ export function frameOf(detail: AskDetail, s: Pick<SessionView, "lastSeenAt">, n
   return detail.state === "not-taken" ? "sending" : "form";
 }
 
-/** A refusal in the console's words rather than the route's error code; 409 and 410 have frames of their own. */
-const REFUSED: Readonly<Record<number, string>> = {
-  422: "This session doesn't take that from the dashboard now. Answer it in its terminal.",
-  429: "20 messages are already waiting for this session. Send more once it has caught up.",
-  403: "The server won't take this: you are signed out, or answering or the activity feed is off.",
+/**
+ * A refusal in the console's words rather than the route's error code; 409 and 410 have frames of their own. `place`: where the
+ * session is answered instead (provider placeOf).
+ */
+const REFUSED: Readonly<Record<number, (place: Place) => string>> = {
+  422: (place) => `This session doesn't take that from the dashboard now. Answer it in ${place.its}.`,
+  429: () => "20 messages are already waiting for this session. Send more once it has caught up.",
+  403: () => "The server won't take this: you are signed out, or answering or the activity feed is off.",
 };
-const refusedLine = (err: RespondError): string => (err.status === 400 ? `That couldn't be sent: ${err.message}.` : (REFUSED[err.status] ?? "That couldn't be sent. Try again."));
+const refusedLine = (err: RespondError, place: Place): string => (err.status === 400 ? `That couldn't be sent: ${err.message}.` : (REFUSED[err.status]?.(place) ?? "That couldn't be sent. Try again."));
 
 /** The whole ask, for the signed-in owner, read again whenever its state changes; `reload` reads it again at once. */
 export function useAskDetail(ctx: RespondContext | null, sessionId: string, ask: AskSummary | null, allowed: boolean) {
@@ -70,9 +74,10 @@ export function useAskDetail(ctx: RespondContext | null, sessionId: string, ask:
 
 /**
  * Sending an answer, a message or a discard: `busy` while it goes, a refusal in plain words, and afterwards a fresh look at
- * the ask either way. `run` resolves true when the server took it.
+ * the ask either way. `run` resolves true when the server took it. `surface`: the session's, which says where else it is
+ * answered (provider placeOf).
  */
-export function useSender(ctx: RespondContext | null, afterwards: () => Promise<void>) {
+export function useSender(ctx: RespondContext | null, surface: string | null, afterwards: () => Promise<void>) {
   const [sending, setSending] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
   const fail = (error: string) => setSending((was) => ({ ...was, error }));
   const run = async (send: () => Promise<unknown>): Promise<boolean> => {
@@ -85,7 +90,7 @@ export function useSender(ctx: RespondContext | null, afterwards: () => Promise<
       if (!(err instanceof RespondError)) fail(`Could not reach the ${APP_NAME} server. Try again.`);
       else {
         if (err.status === 403) void ctx?.refresh();
-        if (err.status !== 409 && err.status !== 410) fail(refusedLine(err));
+        if (err.status !== 409 && err.status !== 410) fail(refusedLine(err, placeOf(surface)));
       }
     }
     setSending((was) => ({ ...was, busy: false }));
@@ -96,6 +101,9 @@ export function useSender(ctx: RespondContext | null, afterwards: () => Promise<
 }
 
 export const ALSO_IN_TERMINAL = "Also in the terminal";
+
+/** The words beside an open ask's heading: where else it is answered, its terminal or the app that runs it. */
+export const alsoIn = (place: Place): string => (place.app ? `Also in ${place.the}` : ALSO_IN_TERMINAL);
 
 /** What became of an answer: its tone, one sentence, the detail, the line under it, and a delivery that can still be discarded. */
 export interface Receipt {
@@ -125,6 +133,8 @@ export function receiptOf(frame: Exclude<Frame, "form" | "hidden">, x: { detail:
   const quoted = delivery ? deliverySummary(detail, delivery, s.provider) : "";
   const what = ASK_WORD[detail.ask.kind];
   const plain = { note: null, also: "", discard: null };
+  // Where else the session is answered: its terminal, or the app that runs it (Poly).
+  const place = placeOf(s.hostSurface);
 
   switch (frame) {
     case "sending": {
@@ -137,9 +147,9 @@ export function receiptOf(frame: Exclude<Frame, "form" | "hidden">, x: { detail:
             <Q>{quoted}</Q> leaves with the reporter's next check-in and counts as answered once the session confirms it, usually within 2 seconds.
           </>
         ),
-        note: declined ? `${x.app} didn't take this approval. Approve it in the terminal.` : null,
-        foot: "If the terminal answers first, this one is dropped.",
-        also: declined ? ALSO_IN_TERMINAL : "",
+        note: declined ? `${x.app} didn't take this approval. Approve it in ${place.the}.` : null,
+        foot: `If ${place.the} answers first, this one is dropped.`,
+        also: declined ? alsoIn(place) : "",
         discard: null,
       };
     }
@@ -151,20 +161,22 @@ export function receiptOf(frame: Exclude<Frame, "form" | "hidden">, x: { detail:
         title: "Waiting to deliver",
         detail: (
           <>
-            {s.name} has not checked in for {Math.max(0, Math.round(silentFor / 1000))} seconds, so your answer, <Q>{quoted}</Q>, is waiting here. It is sent when the session reports again, unless the terminal answered by then.
+            {s.name} has not checked in for {Math.max(0, Math.round(silentFor / 1000))} seconds, so your answer, <Q>{quoted}</Q>, is waiting here. It is sent when the session reports again, unless {place.the} answered by then.
           </>
         ),
         note: null,
-        foot: "Busy, asleep or closed? Its terminal can still answer.",
+        foot: `Busy, asleep or closed? ${capPlace(place.its)} can still answer.`,
         also: `Last check-in ${fmtSpan(silentFor / 1000)} ago`,
         discard: delivery.id,
       };
     }
     case "terminal": {
       if (!closed) return null;
-      let there: ReactNode;
+      let there: ReactNode = null;
       if (detail.ask.kind === "plan" && closed.planApproved) there = "Plan approved.";
-      else {
+      // A Claude Code session's reporter says allowed or denied of every permission answered there but one an app answered,
+      // which comes with no word of which way (AskClose.answer null): none is claimed, whatever the app.
+      else if (!(detail.ask.kind === "permission" && s.provider === "claude" && closed.answer !== "allowed" && closed.answer !== "denied")) {
         const words = detail.ask.kind === "plan" ? "No, keep planning" : detail.ask.kind !== "permission" ? (closed.answer ?? "") : closed.answer === "denied" ? "Denied" : "Allowed";
         there = (
           <>
@@ -172,7 +184,8 @@ export function receiptOf(frame: Exclude<Frame, "form" | "hidden">, x: { detail:
           </>
         );
       }
-      return { ...plain, tone: "info", title: `Answered in the terminal at ${clockOf(closed.at)}.`, detail: <>{there} Nothing from here was sent, and your draft was dropped.</>, foot: "The session continued." };
+      const dropped = "Nothing from here was sent, and your draft was dropped.";
+      return { ...plain, tone: "info", title: `Answered in ${place.the} at ${clockOf(closed.at)}.`, detail: there === null ? dropped : <>{there} {dropped}</>, foot: "The session continued." };
     }
     case "other": {
       if (!delivery) return null;

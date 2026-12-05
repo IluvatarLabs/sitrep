@@ -2,6 +2,7 @@
 // long it has waited, and AnswerInline, which shows what is asked with the quick answers, or Answer for the answer panel (it
 // gates itself). Shown only while an ask is open; the head's state line already says a wait with no ask.
 import { fmtSpan, plural } from "../../format";
+import { placeOf } from "../../provider";
 import { openAsk } from "../../states";
 import type { AskKind, SessionView } from "../../types";
 import { AnswerInline } from "../../ui/AnswerInline";
@@ -19,7 +20,7 @@ export function AskCard({ s, now }: { s: SessionView; now: number }) {
   const facts = dotsText([
     ask.kind === "question" && ask.count > 1 ? plural(ask.count, "question") : null,
     queued > 0 ? `${queued} queued` : null,
-    ask.state === "pending" ? "Answer sent, not confirmed yet" : ask.state === "not-taken" ? "Answer not taken: answer again, or in its terminal" : null,
+    ask.state === "pending" ? "Answer sent, not confirmed yet" : ask.state === "not-taken" ? `Answer not taken: answer again, or in ${placeOf(s.hostSurface).its}` : null,
   ]);
   return (
     <section className="sv-ask" aria-labelledby="sv-ask-h">

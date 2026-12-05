@@ -46,14 +46,14 @@ const whole = (v: unknown): number | null => (typeof v === 'number' && Number.is
 /** A loop's context fill, in the columns the session and agent tables share. */
 const contextColumns = (c: ContextFill) => ({ context_tokens: c.tokens, context_window: c.window, context_percent: c.percent });
 
-/** The harnesses whose reporters read a session's start from the harness's own record: Hermes's store, OpenCode's session, Pi's session header, Antigravity's transcript. */
+/** The harnesses whose reporters read a session's start from the harness's own record: Hermes's store, OpenCode's session, Pi's session header, Antigravity's conversation metadata. */
 const RECORDS_START: readonly string[] = ['hermes', 'opencode', 'pi', 'antigravity'];
 
 /**
- * When the session started. A Hermes, OpenCode or Pi session's reported start is always believed: its reporter reads it from the
- * harness's own record (RECORDS_START). Any other is fixed once stored, and on its first report the reporter's time is believed
- * when it is near the moment the server first heard of the session; otherwise, since Codex's daemon can give every session under
- * it one host-wide value, the session started when the server first heard of it.
+ * When the session started. A Hermes, OpenCode, Pi or Antigravity session's reported start is always believed: its reporter
+ * reads it from the harness's own record (RECORDS_START). Any other is fixed once stored, and on its first report the reporter's
+ * time is believed when it is near the moment the server first heard of the session; otherwise, since Codex's daemon can give
+ * every session under it one host-wide value, the session started when the server first heard of it.
  */
 function startedAt(r: Report, prev: SessionRow | undefined, serverTime: number): number {
   const reported = r.session.startedAt;

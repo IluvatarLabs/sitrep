@@ -30,7 +30,7 @@ Dry run by default: prints every file it would write and every command it would 
 Add --apply to make the changes. Run it again after an upgrade; it is safe to repeat.
 
 Components (with none named, the reporters installed on this machine are installed again: the Claude plugin,
-codex-reporter, antigravity-reporter, opencode-reporter and the Pi extension, each found as doctor finds it; never the server):
+codex-reporter, opencode-reporter and the Pi extension, each found as doctor finds it; never the server):
   --server          The dashboard server as a user service (systemd --user on Linux, launchd on macOS) and its
                     config ~/.sitrep/server.env, with a new admin secret
   --claude          The Claude Code plugin sitrep-reporter, from this repository's plugin marketplace; and
@@ -41,8 +41,6 @@ codex-reporter, antigravity-reporter, opencode-reporter and the Pi extension, ea
                     codex-reporter user service with its config ~/.sitrep/codex-reporter.env; trust for the
                     plugin's hooks, written as Codex's /hooks screen writes it; and the headers helper for
                     SITREP's agent tools, ~/.sitrep/codex-mcp-headers.sh
-  --antigravity     The antigravity-reporter user service, which reads Antigravity CLI and IDE sessions read-only
-                    on this machine; its config ~/.sitrep/antigravity-reporter.env
   --opencode        The opencode-reporter user service, which reports the sessions of OpenCode's background
                     service on this machine; it shares codex-reporter's config ~/.sitrep/codex-reporter.env
   --pi              The Pi extension: one file, sitrep-reporter.ts in Pi's extensions folder, that loads the
@@ -72,7 +70,6 @@ const HOME = os.homedir();
 export const DATA_HOME = path.join(HOME, '.sitrep');
 export const SERVER_ENV = path.join(DATA_HOME, 'server.env');
 export const REPORTER_ENV = path.join(DATA_HOME, 'codex-reporter.env');
-export const ANTIGRAVITY_ENV = path.join(DATA_HOME, 'antigravity-reporter.env');
 export const DB_DIR = path.join(DATA_HOME, 'data');
 /** Claude Code's config folder, `$CLAUDE_CONFIG_DIR` or `~/.claude` (code.claude.com/docs/en/settings), as the reporters find it. */
 const CLAUDE_DIR = path.resolve(process.env.CLAUDE_CONFIG_DIR?.trim() || path.join(HOME, '.claude'));
@@ -102,8 +99,6 @@ const KEYS = {
   serverDb: 'SITREP_DB',
   reporterUrl: 'CODEX_REPORTER_SERVER_URL',
   reporterToken: 'CODEX_REPORTER_TOKEN',
-  antigravityUrl: 'ANTIGRAVITY_REPORTER_SERVER_URL',
-  antigravityToken: 'ANTIGRAVITY_REPORTER_TOKEN',
   piUrl: 'PI_REPORTER_SERVER_URL',
   piToken: 'PI_REPORTER_TOKEN',
 } as const;
@@ -157,7 +152,13 @@ export const OPENCODE_REPORTER: Service = {
   minNode: '22.15',
 };
 
-/** One process per machine: reads Antigravity CLI/IDE session files read-only and reports them, observe-only. */
+/**
+ * SITREP's Antigravity reporter is withdrawn while it is rebuilt: install sets none up, and says so (ANTIGRAVITY_WITHDRAWN).
+ * What an earlier install made of one, uninstall removes: its user service, under the one name every earlier install gave it;
+ * the `sitrep-antigravity` plugin and the spool its hooks wrote; and, with --purge, its config, which holds the admin secret,
+ * its saved state and its log.
+ */
+export const ANTIGRAVITY_ENV = path.join(DATA_HOME, 'antigravity-reporter.env');
 export const ANTIGRAVITY_REPORTER: Service = {
   title: 'SITREP antigravity-reporter',
   unit: 'sitrep-antigravity-reporter.service',
@@ -167,6 +168,20 @@ export const ANTIGRAVITY_REPORTER: Service = {
   log: path.join(DATA_HOME, 'antigravity-reporter.log'),
   minNode: '22.15',
 };
+export const ANTIGRAVITY_STATE = path.join(DATA_HOME, 'antigravity-reporter-state.json');
+export const ANTIGRAVITY_SPOOL = path.join(DATA_HOME, 'antigravity-hooks.jsonl');
+export const ANTIGRAVITY_PLUGIN_NAME = 'sitrep-antigravity';
+export const ANTIGRAVITY_PLUGIN_DIR = path.join(HOME, '.gemini', 'config', 'plugins', ANTIGRAVITY_PLUGIN_NAME);
+/** The command that removes all of it, the config with the admin secret included. */
+export const ANTIGRAVITY_REMOVE = 'npx tsx scripts/uninstall.ts --antigravity --purge --apply';
+export const ANTIGRAVITY_WITHDRAWN = `SITREP's Antigravity reporter is withdrawn while it is rebuilt, so nothing is installed for Antigravity. To remove one installed before, run in this clone: ${ANTIGRAVITY_REMOVE}`;
+
+/** The version `agy --version` prints; null when `agy` is not on the PATH, '' when it printed no version. */
+export function agyVersion(): string | null {
+  const r = spawnSync('agy', ['--version'], { encoding: 'utf8', timeout: 30_000 });
+  if (r.error) return null;
+  return /\d+\.\d+\.\d+\S*/.exec(r.stdout ?? '')?.[0] ?? '';
+}
 
 /**
  * Codex's http_headers_helper for SITREP's agent tools: a copy of scripts/codex-mcp-headers.sh beside the config it reads, so
@@ -428,8 +443,9 @@ interface InstallOptions {
   server: boolean;
   claude: boolean;
   codex: boolean;
-  antigravity: boolean;
   opencode: boolean;
+  /** Asked for beside other components, or found installed here (installedHere): install sets nothing up and says it is withdrawn (ANTIGRAVITY_WITHDRAWN). */
+  antigravity: boolean;
   pi: boolean;
   url: string | null;
   bind: string | null;
@@ -474,21 +490,22 @@ function claudeHasPlugin(plugin: string): boolean | null {
   }
 }
 
-export type Reporters = Pick<InstallOptions, 'claude' | 'codex' | 'antigravity' | 'opencode' | 'pi'>;
+export type Reporters = Pick<InstallOptions, 'claude' | 'codex' | 'opencode' | 'antigravity' | 'pi'>;
 
 /**
  * The reporters installed on this machine, for install and uninstall run with no component named, which act on them (a package
  * manager's "upgrade what is installed"; Machines' Update, Uninstall and "Install again" run them so, in the machine's clone).
- * Each is found as install and doctor find it: the Claude plugin in Claude Code's own list, codex-reporter, antigravity-reporter
- * and opencode-reporter by their service files, the Pi extension by its marker. The server is never picked this way.
+ * Each is found as install and doctor find it: the Claude plugin in Claude Code's own list, codex-reporter and opencode-reporter
+ * by their service files, the Pi extension by its marker. The server is never picked this way. An Antigravity reporter an earlier
+ * install left is found by its service file too: uninstall removes it, and install says it is withdrawn.
  */
 export function installedHere(): Reporters {
   const pi = piExtensionText();
   return {
     claude: claudeHasPlugin(claudeMarket().plugin) === true,
     codex: fs.existsSync(serviceFile(CODEX_REPORTER)),
-    antigravity: fs.existsSync(serviceFile(ANTIGRAVITY_REPORTER)),
     opencode: fs.existsSync(serviceFile(OPENCODE_REPORTER)),
+    antigravity: fs.existsSync(serviceFile(ANTIGRAVITY_REPORTER)),
     pi: pi !== null && pi.startsWith(PI_MARKER),
   };
 }
@@ -641,7 +658,6 @@ function installPlan(o: InstallOptions): Step[] {
     if (before !== null && before !== localServer) {
       const left = [
         ...(!o.codex && !o.opencode && fs.existsSync(REPORTER_ENV) ? [tilde(REPORTER_ENV)] : []),
-        ...(!o.antigravity && fs.existsSync(ANTIGRAVITY_ENV) ? [tilde(ANTIGRAVITY_ENV)] : []),
         ...(!o.claude && claudeHasPlugin(claudeMarket().plugin) ? ['the Claude plugin'] : []),
         ...(!o.pi && fs.existsSync(PI_ENV) ? [tilde(PI_ENV)] : []),
       ];
@@ -688,20 +704,6 @@ function installPlan(o: InstallOptions): Step[] {
         { kind: 'trust-codex-hooks', plugin: market.plugin },
       ],
     });
-  }
-
-  if (o.antigravity) {
-    const values: Record<string, string> = {};
-    if (chosenUrl !== null || !fs.existsSync(ANTIGRAVITY_ENV)) values[KEYS.antigravityUrl] = url;
-    if (secret) values[KEYS.antigravityToken] = secret;
-    const actions: Action[] = [
-      { kind: 'mkdir', path: DATA_HOME, mode: 0o700 },
-      envFile(ANTIGRAVITY_ENV, 'antigravity-reporter.env.example', values, KEYS.antigravityToken),
-      ...enableService(ANTIGRAVITY_REPORTER),
-      ...reporterNotes,
-      { kind: 'note', text: 'antigravity-reporter reads ~/.gemini/antigravity-cli/conversation_summaries.db and ~/.gemini/antigravity/brain/ read-only and observes sessions without answering.' },
-    ];
-    steps.push({ title: 'Antigravity', blockers: serviceBlockers(ANTIGRAVITY_REPORTER, 'npm run build -w antigravity-reporter'), actions });
   }
 
   if (o.opencode) {
@@ -757,6 +759,10 @@ function installPlan(o: InstallOptions): Step[] {
     actions.push({ kind: 'note', text: 'Claude Code sessions started from now on report and send their usage. A running session does both once restarted (resumed): Claude Code reads its telemetry settings at start, and `claude plugin update` asks for a restart.' });
     steps.push({ title: 'Claude Code', blockers, actions });
   }
+
+  // Asked for beside other components, or installed here before, and withdrawn: nothing is set up, and that is said, with how
+  // to remove one installed before.
+  if (o.antigravity) steps.push({ title: 'Antigravity', blockers: [], actions: [{ kind: 'note', text: ANTIGRAVITY_WITHDRAWN }] });
 
   if (o.pi) {
     const blockers: string[] = [];
@@ -1136,10 +1142,10 @@ export async function runPlan(steps: Step[], apply: boolean, name: string): Prom
 
 /** The reporters picked, by the names their steps carry, for the line that says what was found. */
 export const reporterNames = (r: Reporters): string =>
-  [r.codex && 'Codex', r.antigravity && 'Antigravity', r.opencode && 'OpenCode', r.claude && 'Claude Code', r.pi && 'Pi'].filter(Boolean).join(', ');
+  [r.codex && 'Codex', r.opencode && 'OpenCode', r.antigravity && 'Antigravity', r.claude && 'Claude Code', r.pi && 'Pi'].filter(Boolean).join(', ');
 
 /** The command line, read by Node's own parser, which refuses an unknown option, a missing value and a stray argument. */
-function readArgs(argv: string[]): (InstallOptions & { apply: boolean; tokenStdin: boolean; found: boolean }) | 'help' {
+function readArgs(argv: string[]): (InstallOptions & { apply: boolean; tokenStdin: boolean; found: boolean }) | 'help' | 'withdrawn' {
   const { values: v } = parseArgs({
     args: argv,
     options: {
@@ -1147,8 +1153,9 @@ function readArgs(argv: string[]): (InstallOptions & { apply: boolean; tokenStdi
       server: { type: 'boolean' },
       claude: { type: 'boolean' },
       codex: { type: 'boolean' },
-      antigravity: { type: 'boolean' },
       opencode: { type: 'boolean' },
+      // Read so that asking for it is answered with why nothing is installed for it, not as an unknown option.
+      antigravity: { type: 'boolean' },
       pi: { type: 'boolean' },
       url: { type: 'string' },
       bind: { type: 'string' },
@@ -1158,17 +1165,20 @@ function readArgs(argv: string[]): (InstallOptions & { apply: boolean; tokenStdi
     },
   });
   if (v.help) return 'help';
+  // Withdrawn: asked for alone, nothing at all is done; asked for with other components (as a 0.5.3 install's own line has
+  // it), they go ahead, and the plan's Antigravity step says it is withdrawn.
+  if (v.antigravity && !(v.server || v.claude || v.codex || v.opencode || v.pi)) return 'withdrawn';
   const url = v.url === undefined ? null : v.url.replace(/\/+$/, '');
   if (url !== null && !/^https?:\/\/[^\s/]+$/.test(url)) throw new Error(`--url must be http:// or https:// and a host, such as http://192.0.2.10:7487, not "${url}"`);
   const port = v.port === undefined ? null : Number(v.port);
   if (port !== null && (!Number.isInteger(port) || port < 1 || port > 65535)) throw new Error('--port must be a whole number from 1 to 65535');
   const server = Boolean(v.server);
   if (!server && (v.bind !== undefined || port !== null)) throw new Error('--bind and --port set where the server listens and need --server; to point the reporters at a server, use --url');
-  let reporters: Reporters = { claude: Boolean(v.claude), codex: Boolean(v.codex), antigravity: Boolean(v.antigravity), opencode: Boolean(v.opencode), pi: Boolean(v.pi) };
+  let reporters: Reporters = { claude: Boolean(v.claude), codex: Boolean(v.codex), opencode: Boolean(v.opencode), antigravity: Boolean(v.antigravity), pi: Boolean(v.pi) };
   const found = !server && !Object.values(reporters).some(Boolean);
   if (found) {
     reporters = installedHere();
-    if (!Object.values(reporters).some(Boolean)) throw new Error('name what to install: --server, --claude, --codex, --antigravity, --opencode and/or --pi (no reporter is installed on this machine to install again)');
+    if (!Object.values(reporters).some(Boolean)) throw new Error('name what to install: --server, --claude, --codex, --opencode and/or --pi (no reporter is installed on this machine to install again)');
   }
   return { server, ...reporters, url, bind: v.bind ?? null, port, secret: null, apply: Boolean(v.apply), tokenStdin: Boolean(v['token-stdin']), found };
 }
@@ -1184,6 +1194,10 @@ async function main(): Promise<number> {
   if (o === 'help') {
     console.log(HELP.replace('<repo>', REPO_ROOT));
     return 0;
+  }
+  if (o === 'withdrawn') {
+    console.error(`install: --antigravity: ${ANTIGRAVITY_WITHDRAWN}`);
+    return 2;
   }
   if (o.tokenStdin) {
     const secret = fs.readFileSync(0, 'utf8').trim();

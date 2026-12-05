@@ -540,7 +540,7 @@ export const REPLAY_STEP = 1_000_000;
 /**
  * The harnesses whose reporters read the harness's stored record, codex-reporter its session files, hermes-reporter Hermes's
  * store, opencode-reporter OpenCode's session log, pi-reporter Pi's session entries and antigravity-reporter Antigravity's
- * store and transcripts, and so can send history as one rise.
+ * conversation store, and so can send history as one rise.
  * Claude usage arrives a request at a time from Claude Code's telemetry and never as history, and one live Claude request can
  * rise by more than REPLAY_STEP.
  */

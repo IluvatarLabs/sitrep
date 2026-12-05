@@ -95,7 +95,7 @@ export function AnswerInline({ s }: { s: SessionView }) {
   const signedIn = ctx?.me?.signedIn === true;
   const takes = !!ctx && ctx.settingsOn && ctx.me?.enabled === true && !!ask && canAnswer(s, ask.kind) === "ok";
   const { detail, reload } = useAskDetail(ctx, s.id, ask, signedIn && takes);
-  const { busy, error, run } = useSender(ctx, reload);
+  const { busy, error, run } = useSender(ctx, s.hostSurface, reload);
   if (!ctx) return null;
 
   const gate = respondGate(s, ctx.me, ctx.settingsOn);

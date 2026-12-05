@@ -1,10 +1,11 @@
 // Tokens to dollars, in one place. The table is LiteLLM's published price file,
 // `model_prices_and_context_window.json`: a copy ships with the server, the server refreshes it from LiteLLM
-// once at start, and prices.json lays the owner's overrides on top. A model is priced under its own id only, or a bare Claude
-// alias under its family's current model; a model with no row has no price: its cost is unknown, never $0, and never an older
+// once at start, and prices.json lays the owner's overrides on top. A model is priced under its own id (with `gemini/<id>`
+// for bare Gemini ids and dotted Claude minor versions normalized to hyphens), or a bare Claude alias under its family's
+// current model; a model with no row has no price: its cost is unknown, never $0, and never an older
 // model's. Every figure is an estimate, never a bill.
 import { readFileSync } from 'node:fs';
-import { isClaude, type ModelPriceSet, type ModelUsage, type PriceRowView, type ServiceTier, type SettingsBody, type UsageTokens } from './protocol.js';
+import { isClaude, isGemini, type ModelPriceSet, type ModelUsage, type PriceRowView, type ServiceTier, type SettingsBody, type UsageTokens } from './protocol.js';
 
 /** The most one price may be, USD per million tokens: it catches a typo, not a real price. */
 export const MAX_PRICE = 1000;
@@ -12,14 +13,14 @@ export const MAX_PRICE = 1000;
 /** LiteLLM's published price file. */
 export const LITELLM_URL = 'https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json';
 /** When the copy shipped as server/model_prices_and_context_window.json was fetched; update it with that file. */
-export const SNAPSHOT_AS_OF = '2026-11-06T20:22:42.000Z';
+export const SNAPSHOT_AS_OF = '2026-12-04T18:53:07.000Z';
 /** The longest the refresh at start may take before the shipped copy is used. */
 const REFRESH_TIMEOUT_MS = 5000;
 
 export interface ModelPrice {
   label: string;
   std: ModelPriceSet;
-  /** Higher prices for a long request (the reporters' `long` tier: Claude over 100,000 prompt tokens, Codex over 272,000 input tokens); only some models have them. */
+  /** Higher prices for a long request (the reporters' `long` tier: Claude over 100,000 prompt tokens, Gemini over 200,000 prompt tokens, Codex over 272,000 input tokens); only some models have them. */
   long?: ModelPriceSet;
   /** The prices of a request made in Claude's fast mode (the `fast` tier); only the models that have a fast mode. */
   fast?: ModelPriceSet;
@@ -47,8 +48,8 @@ const ALIASES: Readonly<Record<string, string>> = {
   mythos: 'claude-mythos-5-1',
 };
 
-/** The reporters' long tier, by LiteLLM's name for the same line: Claude's prompt over 100K tokens, Codex's input over 272K. */
-const longSuffix = (id: string): string => (isClaude(id) ? '_above_100k_tokens' : '_above_272k_tokens');
+/** The reporters' long tier, by LiteLLM's name for the same line: Claude's prompt over 100K tokens, Gemini's over 200K, Codex's input over 272K. */
+const longSuffix = (id: string): string => (isClaude(id) ? '_above_100k_tokens' : isGemini(id) ? '_above_200k_tokens' : '_above_272k_tokens');
 
 /** A model id as the table is keyed: lower case, without Claude Code's context suffix (`claude-opus-5-5[1m]`). */
 const keyOf = (model: string): string => model.toLowerCase().replace(/\[[^\]]*\]$/, '');
@@ -208,12 +209,25 @@ export class Pricing {
     readonly source: PriceSource = { source: 'snapshot', asOf: SNAPSHOT_AS_OF, error: null },
   ) {}
 
-  /** The row a model is priced under: its own id's, else a bare alias's current model's; null for an unpriced model. */
+  /**
+   * The row a model is priced under: its own id's, else a bare Claude alias's current model's, else `gemini/<id>` for a bare
+   * Gemini id, else a Claude id with dotted minor versions normalized to hyphens (`claude-sonnet-4.6` → `claude-sonnet-4-6`);
+   * null for an unpriced model.
+   */
   rowFor(model: string | null | undefined): ModelPrice | null {
     const id = keyOf(model ?? '');
     if (!id) return null;
-    const key = Object.hasOwn(this.table, id) ? id : Object.hasOwn(ALIASES, id) ? ALIASES[id] : undefined;
-    return key !== undefined && Object.hasOwn(this.table, key) ? this.table[key]! : null;
+    if (Object.hasOwn(this.table, id)) return this.table[id]!;
+    if (Object.hasOwn(ALIASES, id)) {
+      const alias = ALIASES[id]!;
+      return Object.hasOwn(this.table, alias) ? this.table[alias]! : null;
+    }
+    if (isGemini(id) && !id.includes('/') && Object.hasOwn(this.table, `gemini/${id}`)) return this.table[`gemini/${id}`]!;
+    if (isClaude(id)) {
+      const hyphen = id.replace(/(\d)\.(\d)/g, '$1-$2');
+      if (Object.hasOwn(this.table, hyphen)) return this.table[hyphen]!;
+    }
+    return null;
   }
 
   /**
@@ -225,7 +239,8 @@ export class Pricing {
     return models.flatMap((model) => {
       const row = this.rowFor(model);
       if (!row) return [];
-      const when = isClaude(keyOf(model)) ? 'over 100K prompt tokens' : 'over 272K input tokens';
+      const k = keyOf(model);
+      const when = isClaude(k) ? 'over 100K prompt tokens' : isGemini(k) ? 'over 200K prompt tokens' : 'over 272K input tokens';
       const tiers = PRICED_TIERS.flatMap((tier) => {
         const prices = row.tiers?.[tier];
         const mode = `in ${TIER_WORDS[tier]} mode`;

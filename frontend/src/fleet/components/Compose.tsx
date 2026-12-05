@@ -4,7 +4,7 @@
 // Styles: shell/answer.css.
 import { useState, type KeyboardEvent } from "react";
 import { isKnownProvider } from "../../../../server/src/fleet/protocol";
-import { appOf } from "../provider";
+import { appOf, placeOf } from "../provider";
 import { ASK_WORD, COMMANDS, type CantReason, type SlashCommand } from "../respond";
 import type { AskKind, ProviderName } from "../types";
 import { useRespond } from "../useRespond";
@@ -27,29 +27,28 @@ function offWords(edge: "off" | "cant", reason: CantReason, machine: string, app
     const why = reason === "managed" ? `The dashboard answers this ${app} session's permission requests and questions; messages are typed in ${app}.` : `The dashboard observes ${app} sessions; it does not answer them.`;
     return { head: `Answer in ${app}`, why };
   }
+  // Where the session is answered instead: its terminal, or the app that runs it (provider placeOf: Poly).
+  const place = placeOf(surface);
   switch (reason) {
     case "outdated": {
       // The Update command's installer runs `claude plugin update`, which asks for a restart ("Restart to apply changes"); a
       // resumed session loads the new plugin whichever copy its build reads.
-      const restart = provider === "claude" ? `restart (resume) that ${app} session` : `restart ${provider}-reporter`;
-      return { head: "Answer in its terminal", why: `Its reporter is older than the server supports: an answer from here never reaches it, and a message's result never comes back. Run the Update command Machines gives for ${machine}, then ${restart}.` };
+      const restart = provider === "claude" ? `restart (resume) that ${app} session` : "restart codex-reporter";
+      return { head: `Answer in ${place.its}`, why: `Its reporter is older than the server supports: an answer from here never reaches it, and a message's result never comes back. Run the Update command Machines gives for ${machine}, then ${restart}.` };
     }
     case "desktop-app":
       return { head: "Answer in the Codex app", why: "A Codex desktop-app local project runs in the app's own app-server, so only the app can answer it." };
     case "observe-only": {
       const there = appOf(surface);
-      if (provider === "antigravity") {
-        return { head: `Answer in ${there ?? app}`, why: `The dashboard observes ${app} sessions; it does not answer them.` };
-      }
       if (there) return { head: `Answer in ${there}`, why: `It runs in ${there}'s own Codex app-server, outside ${machine}'s Codex daemon, so only ${there} can answer it.` };
       return { head: "Answer in its terminal", why: `It runs outside ${machine}'s Codex daemon (a desktop-app local project, an excluded CLI run, or codex exec).` };
     }
     case "managed":
-      return { head: "Answer in its terminal", why: `${app} doesn't run the reporter's permission hooks on this computer; questions and messages still work from here.` };
+      return { head: `Answer in ${place.its}`, why: `${app} doesn't run the reporter's permission hooks on this computer; questions and messages still work from here.` };
     case "print":
       return { head: "claude -p takes no answers", why: "It runs headless, with nobody to answer." };
     case "old":
-      return { head: "Answer in its terminal", why: "Its reporter has not said yet whether it takes answers." };
+      return { head: `Answer in ${place.its}`, why: "Its reporter has not said yet whether it takes answers." };
   }
 }
 

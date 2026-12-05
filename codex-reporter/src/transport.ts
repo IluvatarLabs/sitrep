@@ -303,13 +303,12 @@ export class Transport {
   }
 
   /**
-   * 401: the admin secret is wrong or missing, named by its key (pi-reporter's and antigravity-reporter's own env files;
-   * every other reporter reads codex-reporter's config.ts). Logged once; the next try is a minute later.
+   * 401: the admin secret is wrong or missing, named by its key (pi-reporter's own env file; every other reporter reads
+   * codex-reporter's config.ts). Logged once; the next try is a minute later.
    */
   private refusedToken(now: number): Sent {
     this.answered(now);
-    const prefix = this.name === 'pi-reporter' ? 'PI' : this.name === 'antigravity-reporter' ? 'ANTIGRAVITY' : 'CODEX';
-    if (!this.refused) this.log(`${this.name}: the server refused this reporter (401): check ${prefix}_REPORTER_TOKEN`);
+    if (!this.refused) this.log(`${this.name}: the server refused this reporter (401): check ${this.name === 'pi-reporter' ? 'PI' : 'CODEX'}_REPORTER_TOKEN`);
     this.refused = true;
     this.lastSentAt = now;
     this.nextAttemptAt = now + AFTER_REFUSAL_MS;

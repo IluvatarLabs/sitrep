@@ -62,4 +62,37 @@ describe('Claude Code telemetry', () => {
     expect(fleet.db.spendRecord(localDay(T0), localDay(T0)).rows).toEqual([expect.objectContaining({ machineId: MACHINE, provider: 'claude', model: 'claude-test-5' })]);
     fleet.close();
   });
+
+  it('ignores non-Claude OTLP logs missing X-Sitrep-Machine without recording a refusal, while still refusing Claude or empty payloads', async () => {
+    const fleet = new Fleet(new FleetDb(openDb(':memory:')), TEST_CONFIG, new Pricing({}), () => T0);
+    const app = express().use('/api/fleet', createFleetRouter(fleet, { token: SECRET }));
+    const postNoMachine = (body: object) => request(app).post('/api/fleet/v1/logs').set(TOKEN_HEADER, SECRET).send(body);
+    const refusals = async () => ((await request(app).get('/api/fleet/refusals')).body as { refusals: { status: number }[] }).refusals;
+
+    // Non-Claude exporter (e.g. VS Code Copilot Chat) sharing the OTLP base endpoint: accepted silently, no refusal.
+    const copilotLogs = {
+      resourceLogs: [{
+        resource: { attributes: [{ key: 'service.name', value: { stringValue: 'copilot-chat' } }] },
+        scopeLogs: [{ logRecords: [{ body: { stringValue: 'gen_ai.client.inference.operation.details' } }] }],
+      }],
+    };
+    const ok = await postNoMachine(copilotLogs);
+    expect(ok.status).toBe(200);
+    expect(ok.body).toEqual({});
+    expect(await refusals()).toEqual([]);
+
+    // Misconfigured Claude Code (missing X-Sitrep-Machine): refused with 400 and shown in Machines.
+    expect((await postNoMachine(exportOf(apiRequest('req_1', null, [100, 50, 0, 0, 0])))).status).toBe(400);
+    // Claude Code record even if OTEL_SERVICE_NAME was overridden, and empty body: both refused with 400.
+    const renamedClaude = {
+      resourceLogs: [{
+        resource: { attributes: [{ key: 'service.name', value: { stringValue: 'custom-service' } }] },
+        scopeLogs: [{ logRecords: [apiRequest('req_2', null, [100, 50, 0, 0, 0])] }],
+      }],
+    };
+    expect((await postNoMachine(renamedClaude)).status).toBe(400);
+    expect((await postNoMachine({})).status).toBe(400);
+    expect((await refusals()).some((r) => r.status === 400)).toBe(true);
+    fleet.close();
+  });
 });

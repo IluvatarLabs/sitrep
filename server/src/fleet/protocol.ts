@@ -30,25 +30,25 @@ export const MACHINE_HEADER = 'X-Sitrep-Machine';
 export const sessionKey = (nativeId: string, machineId: string): string => `${nativeId}@${machineId}`;
 
 /**
- * The coding agent (harness) a session runs in, by name: any name PROVIDER_NAME matches, such as `hermes`. Those the
- * dashboard has behaviour of its own for are `Provider`; every other name takes the generic path: no resume command, and its
- * model's family by model id. Every harness's cost is its usage priced, booked the same way. The UI shows it with a generic logo
- * and its name.
+ * The coding agent (harness) a session runs in, by name: any name PROVIDER_NAME matches, such as `hermes`. The two the
+ * dashboard has behaviour of its own for are `Provider`; every other name takes the generic path (plus a resume command
+ * where the server knows one), and its model's family by model id. Every harness's cost is its usage priced, booked the
+ * same way. The UI shows it with a generic logo and its name.
  */
 export type ProviderName = string;
 /** Lower-case letters, digits and hyphens, a letter first, at most 32 characters. */
 export const PROVIDER_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 
 /** The providers with behaviour of their own. */
-export type Provider = 'claude' | 'codex' | 'antigravity';
-export const PROVIDERS: readonly Provider[] = ['claude', 'codex', 'antigravity'];
+export type Provider = 'claude' | 'codex';
+export const PROVIDERS: readonly Provider[] = ['claude', 'codex'];
 export const isKnownProvider = (p: ProviderName): p is Provider => (PROVIDERS as readonly string[]).includes(p);
 
 /**
  * The reporter that produces a provider's reports is always named `<provider>-reporter` (`reporterOf`), and each the server knows
  * has its own supported version range (compat.ts); one it has no range for is accepted, its compatibility unknown.
  */
-export type ReporterName = 'claude-reporter' | 'codex-reporter' | 'antigravity-reporter';
+export type ReporterName = 'claude-reporter' | 'codex-reporter';
 export const reporterOf = (provider: ProviderName): string => `${provider}-reporter`;
 
 /** The orchestrator's own loop key in `watch` and the activity route. Agent ids never start with `@`. */
@@ -81,9 +81,9 @@ export type UsageTokens = TokenCounts & { cacheWrite1h: number };
 
 /**
  * What one model used, for the server to price against its table. `tier: 'long'` marks a long-context request: for
- * Claude, a prompt (input, cache reads and cache writes together) over 100,000 tokens; for Codex, input over 272,000 tokens,
- * where OpenAI's long-context pricing starts. `tier: 'fast'` marks a request made in Claude's fast mode, whose price is one
- * rate at any prompt length.
+ * Claude, a prompt (input, cache reads and cache writes together) over 100,000 tokens; for Gemini, a prompt over 200,000
+ * tokens; for Codex, input over 272,000 tokens, where OpenAI's long-context pricing starts. `tier: 'fast'` marks a request
+ * made in Claude's fast mode, whose price is one rate at any prompt length.
  */
 const USAGE_TIERS = ['std', 'long', 'fast'] as const;
 /** The service tiers a harness can record for its responses (ModelUsage.serviceTier). */
@@ -107,8 +107,11 @@ export const isClaude = (model: string): boolean => {
   return id.includes('claude') || /^(opus|sonnet|haiku|fable|mythos|opusplan)(\[[^\]]*\])?$/.test(id);
 };
 
-/** The prompt tokens (input, cache reads and cache writes) a request must pass to be `long`: 100,000 for Claude, else 272,000. */
-export const longLine = (model: string): number => (isClaude(model) ? 100_000 : 272_000);
+/** A Gemini model as the server prices one, in any case: an id with `gemini` in it. */
+export const isGemini = (model: string): boolean => model.toLowerCase().includes('gemini');
+
+/** The prompt tokens (input, cache reads and cache writes) a request must pass to be `long`: 100,000 for Claude, 200,000 for Gemini (LiteLLM's `_above_200k_tokens` threshold), else 272,000. */
+export const longLine = (model: string): number => (isClaude(model) ? 100_000 : isGemini(model) ? 200_000 : 272_000);
 
 /** A loop's progress through its steps: how many are done, and out of how many when that is known. */
 export interface StepCount {
@@ -195,10 +198,10 @@ export interface PlanStep {
 
 /**
  * Where a plan came from: Claude Code's task tools (`TaskCreate`, `TodoWrite`), the Claude reporter's own plan tool
- * (`reporter_plan`), Codex's latest `update_plan` call (`codex-plan`; its snake_case statuses map `pending`→`pending`,
- * `in_progress`→`active`, `completed`→`done`), or Antigravity's latest `update_steps` call (`antigravity-plan`).
+ * (`reporter_plan`), or Codex's latest `update_plan` call (`codex-plan`; its snake_case statuses map `pending`→`pending`,
+ * `in_progress`→`active`, `completed`→`done`).
  */
-export type PlanSource = 'TaskCreate' | 'TodoWrite' | 'reporter_plan' | 'codex-plan' | 'antigravity-plan';
+export type PlanSource = 'TaskCreate' | 'TodoWrite' | 'reporter_plan' | 'codex-plan';
 
 /** A session's plan: its title when it has one, where it came from, and its steps in order. */
 export interface Plan {
@@ -614,17 +617,21 @@ export function openAsk<A extends Pick<AskSummary, 'agentId' | 'openedAt' | 'sta
   return main ?? any;
 }
 
-/** A run nobody can answer by its surface: `claude -p` and an SDK host that names no app (`headless`), `codex exec` (`codex_exec`). */
+/**
+ * A run nobody can answer by its surface: `claude -p`, an SDK host that names no app, and any run started from inside a Claude
+ * Code session (`headless`); `codex exec` (`codex_exec`).
+ */
 export function isHeadlessSurface(surface: string | null): boolean {
   const value = surface?.trim() ?? '';
   return value === 'headless' || value === 'codex_exec';
 }
 
 /**
- * A run nobody can answer or attach to: `claude -p` and the SDK, `codex exec`. Its surface says so (isHeadlessSurface:
- * `headless`, `codex_exec`), or its respond limits do (`not-interactive`), which is how a reporter with no surface or an older
- * one says it (codex-reporter 0.2.0 sends Codex's `source`, `exec` for `codex exec`). Only a `claude --bg` job (`background`)
- * is never headless by its limits: when nobody is attached to it, it counts as detached.
+ * A run nobody can answer or attach to: `claude -p`, an SDK host that names no app, a run started from inside a Claude Code
+ * session, `codex exec`. Its surface says so (isHeadlessSurface: `headless`, `codex_exec`), or its respond limits do
+ * (`not-interactive`), which is how a reporter with no surface or an older one says it (codex-reporter 0.2.0 sends Codex's
+ * `source`, `exec` for `codex exec`). Only a `claude --bg` job (`background`) is never headless by its limits: when nobody is
+ * attached to it, it counts as detached.
  */
 export function isHeadless(s: Pick<SessionView, 'hostSurface' | 'respond'>): boolean {
   const surface = s.hostSurface?.trim() ?? '';
@@ -943,7 +950,8 @@ export interface AskClose {
   at: number;
   /**
    * What the terminal answered, in short: question answers joined by "; ", `No, keep planning`, `allowed` or `denied`. With
-   * outcome `closed`, `denied` means the harness denied it with another request the dashboard denied.
+   * outcome `closed`, `denied` means the harness denied it with another request the dashboard denied. Null for a permission
+   * an app answered (a Claude Code session an app runs): no flag says which way.
    */
   answer?: string | null;
   /** A plan approved in the terminal (which mode is not known). */
@@ -1155,10 +1163,10 @@ export interface SessionView {
   compat: ReporterCompat;
   /**
    * Report.reporter.hostSurface as last reported. Claude: `terminal`, `desktop`, `vscode` or `mobile` (Claude Code's surface),
-   * else the app an Agent SDK host names itself by (`CLAUDE_AGENT_SDK_CLIENT_APP`'s name: `poly` for Poly), else `headless`
-   * (`claude -p`, an SDK host that names none), and `background` for a `claude --bg` or agent-view job. Codex: the thread's
+   * else the app an Agent SDK host names itself by (`CLAUDE_AGENT_SDK_CLIENT_APP`'s name: `poly` for Poly) unless the run was
+   * started from inside a Claude Code session, which inherits the name, else `headless` (`claude -p`, an SDK host that names
+   * none, a run started from inside a session), and `background` for a `claude --bg` or agent-view job. Codex: the thread's
    * `session_meta.originator` exactly as Codex writes it (`Codex Desktop`, `codex-tui`, `Claude Code`, `codex_exec`, …).
-   * Antigravity: `terminal`, `ide` (desktop Antigravity IDE), or `poly` (referenced by a local Poly chat).
    * Null when not known (older reporters).
    */
   hostSurface: string | null;
@@ -1167,9 +1175,9 @@ export interface SessionView {
   /** The working directory, any machine's home shortened to `~`. */
   cwd: string;
   repoName: string | null;
-  /** `cd <cwd> && claude --resume <id>`, `cd <cwd> && codex resume <id>`, or `cd <cwd> && agy --resume <id>`, quoted where needed; null for any other provider. */
+  /** `cd <cwd> && claude --resume <id>`, `cd <cwd> && codex resume <id>`, or `cd <cwd> && agy --conversation <id>`, quoted where needed; null for any other provider. */
   resumeCommand: string | null;
-  /** The same with `--fork-session`, or `codex fork <id>`; null for any other provider. */
+  /** `cd <cwd> && claude --resume <id> --fork-session`, or `cd <cwd> && codex fork <id>`; null for any other provider. */
   forkCommand: string | null;
   git: GitInfo | null;
   model: string | null;
@@ -1644,7 +1652,10 @@ export interface MachineView {
   /** When the server last took a report from this machine (server time). */
   lastReportAt: number;
   state: MachineState;
-  /** The Claude plugin's, Codex reporter's and Antigravity reporter's versions on this machine; null for one never heard from it. */
+  /**
+   * The Claude plugin's, the Codex reporter's and an Antigravity reporter's versions on this machine; null for one never heard
+   * from it.
+   */
   reporters: { claude: ReporterVersion | null; codex: ReporterVersion | null; antigravity: ReporterVersion | null };
   /** The Codex daemon's version last reported from this machine; null when none. */
   codexDaemon: string | null;
@@ -1794,7 +1805,7 @@ const TEXT_CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
 
 const EVENT_KINDS: readonly EventKind[] = ['start', 'end', 'spawn', 'skill', 'done', 'fail', 'blow', 'compact', 'plan', 'wait', 'note', 'edit', 'message'];
 const FAILURE_CLASSES: readonly FailureClass[] = ['Tool error', 'Blocked by permission', 'Model API error', 'Refusal', 'Context window exhausted', 'Aborted', 'Unknown'];
-const PLAN_SOURCES: readonly PlanSource[] = ['TaskCreate', 'TodoWrite', 'reporter_plan', 'codex-plan', 'antigravity-plan'];
+const PLAN_SOURCES: readonly PlanSource[] = ['TaskCreate', 'TodoWrite', 'reporter_plan', 'codex-plan'];
 
 const absent = (v: unknown): v is null | undefined => v === null || v === undefined;
 const clip = (v: string, max: number): string => (v.length > max ? v.slice(0, max) : v);

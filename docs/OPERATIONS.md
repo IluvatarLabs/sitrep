@@ -33,7 +33,6 @@ Contents:
 | The server machine (always on) | The server: one Node 24 process, SQLite, the dashboard on port 7487 | A user service: systemd `--user` with linger |
 | Every machine with Claude Code | The plugin `sitrep-reporter`, inside each Claude Code session (state, asks, answers); and Claude Code's own telemetry, which carries the sessions' usage | Claude Code, from this repository's plugin marketplace; the telemetry, from the settings the install writes |
 | Every machine with Codex | The Codex plugin `sitrep-codex` (hooks that write a local spool) and the `codex-reporter` process (reads the spool, the session files and the Codex daemon; sends the reports) | Codex, from this repository's plugin marketplace; a user service |
-| Every machine with Antigravity | The `antigravity-reporter` process: reads Antigravity's local SQLite summary store (`~/.gemini/antigravity-cli/conversation_summaries.db`), transcripts, subagent descriptors and `~/.gemini/antigravity/brain/` read-only and sends the reports | A user service |
 | Every machine with OpenCode | The `opencode-reporter` process: finds OpenCode's background service (never starts it), follows its events, sends the reports and passes on answers to its permissions and questions | A user service |
 | Every machine with Pi | The Pi extension `pi-reporter`, inside each `pi` process: reports its session and never answers ([Pi](#pi)) | Pi, from one file the install puts in Pi's extensions folder |
 | Any machine with an app that uses OpenTelemetry | Nothing of SITREP's: the app's own OpenTelemetry exporter sends its traces to the server ([OpenTelemetry traces](#opentelemetry-traces)) | The app |
@@ -95,12 +94,12 @@ On macOS, the same install writes `~/Library/LaunchAgents/dev.sitrep.server.plis
 ## Add a machine
 
 In the dashboard, Machines → Add a machine (or "+" beside Machines in the sidebar) gives the steps for the OS (macOS,
-Linux) and harnesses (Claude Code, Codex, Antigravity, OpenCode, Pi) you pick, each with Copy:
+Linux) and harnesses (Claude Code, Codex, OpenCode, Pi) you pick, each with Copy:
 
 1. One line, with the harnesses you picked and `--url` set to the address you opened the dashboard at:
 
    ```sh
-   curl -fsSL http://192.0.2.10:7487/get.sh | sh -s -- --claude --codex --antigravity --opencode --pi --url http://192.0.2.10:7487
+   curl -fsSL http://192.0.2.10:7487/get.sh | sh -s -- --claude --codex --opencode --pi --url http://192.0.2.10:7487
    ```
 
    It fetches the script from the server itself and runs as in [Deploy](#deploy-the-server): git and Node 22.15 or
@@ -178,13 +177,6 @@ What the install does, and nothing more:
   it, and copies the helper Codex's [agent tools](#agent-tools) entry runs to `~/.sitrep/codex-mcp-headers.sh` (mode
   0700). Last, it trusts the plugin's hooks: see [Codex hook trust](#codex-hook-trust). Nothing is written into Codex's
   configuration for the agent tools: that is yours to add.
-- **Antigravity:** the `sitrep-antigravity-reporter` user service, started, with `~/.sitrep/antigravity-reporter.env`
-  (mode 0600, copied from `scripts/antigravity-reporter.env.example`). Nothing of Antigravity's is written. The reporter
-  opens `~/.gemini/antigravity-cli/conversation_summaries.db` read-only via Node's built-in `node:sqlite`, caches
-  `transcript.jsonl` and `.system_generated/subagents/*.json` reads by `mtimeMs` and `size`, falls back to
-  `~/.gemini/antigravity/brain/` for desktop IDE sessions (`ide` surface), and optionally checks `~/.poly/chats/*.jsonl`
-  (or `$POLY_DATA/chats/*.jsonl`) to tag Poly-hosted sessions (`poly` surface). Sessions are observed only and resumed
-  with `agy --resume <id>`.
 - **OpenCode:** the `sitrep-opencode-reporter` user service, started, with the settings file it shares with
   codex-reporter, `~/.sitrep/codex-reporter.env` (mode 0600; written once when `--codex` is in the same run). Nothing
   of OpenCode's is written and no `opencode` command is run. The reporter finds OpenCode 2's background service from
@@ -396,6 +388,11 @@ attributes that GenAI instrumentations write:
   input is priced at the cache rate. Each `execute_tool` span, or a span that names a tool (as Pydantic AI's do), is a
   tool call, failed when the span ended in an error, and failed calls make Issues as any harness's do. A session's name
   is its agent's (`gen_ai.agent.name`), else the service name.
+- **A span inside another that reports the same call is part of it, not a second one:** a span that names a tool but no
+  operation, directly inside an `execute_tool` span of the same tool (Qwen Code's execution span), and a model request
+  directly inside one that reports the same model, response id and tokens. Only when the two come in the same export:
+  an app that sends its spans in batches as they end (Qwen Code does) can send them in two, and that call or request
+  then shows, and counts, twice.
 - **It reads Working while a turn is open and Idle between turns,** and 75 seconds after its last export moves to
   History as "Went offline". It is shown, never answered: answer in the app.
 - Turns, History, Group by, Compare, search, Export, Issues and feedback treat these sessions as any other.
@@ -419,6 +416,83 @@ attributes that GenAI instrumentations write:
 - **The admin secret is in the app's environment,** which its child processes inherit, and crosses the LAN in clear,
   like every report ([Security](#security-one-owner-one-secret)). Refused exports are listed on Machines with the
   reporters' refusals.
+
+### Coding agents with built-in OpenTelemetry
+
+Several coding agents ship an OTLP trace exporter that emits `gen_ai.*` spans directly to SITREP with no reporter to
+install. Point them at the server with the settings below (leave out `OTEL_EXPORTER_OTLP_HEADERS` when the server has no
+admin secret):
+
+- **GitHub Copilot CLI:** give the traces' own variable the whole URL, and turn its metrics off, as SITREP takes traces
+  only. Copilot leaves out the host name unless identity capture is on, and the machine then shows as its address: put
+  `{ "telemetry": { "capture": { "identity": true } } }` in `~/.copilot/settings.json` (it then also sends your Copilot
+  account's login and your OS user name, which SITREP does not keep).
+
+  ```sh
+  export COPILOT_OTEL_ENABLED=true
+  export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://192.0.2.10:7487/api/fleet/v1/traces
+  export OTEL_EXPORTER_OTLP_HEADERS="X-Sitrep-Token=<the admin secret>"
+  export OTEL_RESOURCE_ATTRIBUTES="host.name=$(hostname)"
+  export OTEL_METRICS_EXPORTER=none
+  ```
+
+  It sends to a plain `http://` address and to an HTTPS one.
+
+- **VS Code Copilot Chat:** VS Code runs a chat on one of two engines, each with its own settings: the **Copilot SDK
+  (agent host)** engine, which new editor and panel chats use while `chat.defaultToCopilotHarness` is on, as it is by
+  default, and the **local** engine, which runs the others. Set both in VS Code's user `settings.json`:
+
+  ```json
+  {
+    "chat.agentHost.otel.enabled": true,
+    "chat.agentHost.otel.otlpEndpoint": "https://<https-proxy>/api/fleet/v1/traces",
+    "github.copilot.chat.otel.enabled": true,
+    "github.copilot.chat.otel.exporterType": "otlp-http",
+    "github.copilot.chat.otel.otlpEndpoint": "http://192.0.2.10:7487/api/fleet"
+  }
+  ```
+
+  `<https-proxy>` is an HTTPS address in front of the server, such as Tailscale Serve's
+  ([From a phone](#from-a-phone)). The SDK engine's chats are sent by the same Copilot runtime as the CLI's, and it
+  takes an address with a path as the whole traces URL; the local engine adds `/v1/traces` itself. These VS Code
+  settings are from VS Code's source and have not been run end to end; the CLI's and Qwen Code's have. Then, in the
+  environment that starts VS Code:
+
+  - When the server has an admin secret, set `OTEL_EXPORTER_OTLP_HEADERS="X-Sitrep-Token=<the admin secret>"`: the
+    SDK engine reads headers only from the environment, and the local engine reads them there too.
+  - For the machine's name, set `COPILOT_OTEL_CAPTURE_IDENTITY=true` and `OTEL_RESOURCE_ATTRIBUTES="host.name=$(hostname)"`.
+    Both engines drop the host name unless identity capture is on, and the machine then shows as its address. Capture
+    also sends your OS user name and GitHub login, which SITREP does not keep.
+  - Set `OTEL_METRICS_EXPORTER=none` to stop the SDK engine's metrics. The local engine sends metrics every 10
+    seconds and has no setting to stop them; SITREP answers them "not found" and shows nothing of them.
+  - Don't leave `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf` from an app's setup there: the local engine then sends its
+    logs as protobuf, which SITREP refuses.
+
+- **Qwen Code:** add to `~/.qwen/settings.json` (`otlpTracesEndpoint` is the full traces URL; Qwen Code sends no
+  host name of its own, so `resourceAttributes` gives the machine's name, else it shows as its address):
+
+  ```json
+  {
+    "telemetry": {
+      "enabled": true,
+      "target": "local",
+      "otlpProtocol": "http",
+      "otlpTracesEndpoint": "http://192.0.2.10:7487/api/fleet/v1/traces",
+      "resourceAttributes": { "host.name": "<this machine's name>" }
+    }
+  }
+  ```
+
+  When the server has an admin secret, also set `OTEL_EXPORTER_OTLP_HEADERS="X-Sitrep-Token=<the admin secret>"` in the
+  environment that runs Qwen Code.
+
+  Qwen Code's background memory extraction, on by default, sends its model request as a trace of its own, so a prompt
+  it runs after shows as two turns: the prompt's, and one that holds only that request, whose tokens are real and
+  counted. `"memory": { "enableManagedAutoMemory": false }` in its settings turns the extraction off.
+
+- **Goose** is not supported yet. It reports each model request in two spans, and only the inner one carries the
+  request's cached tokens, so SITREP counts a request with cached tokens twice: tokens and cost read high (1.7 to 1.8
+  times, in two sessions of Goose 1.61.1).
 
 ## The record
 
@@ -544,21 +618,6 @@ Like Codex and Claude Code themselves, codex-reporter also follows `CODEX_HOME` 
 session files, and both reporters follow `CLAUDE_CONFIG_DIR` (default `~/.claude`) for the machine id they share with
 the Claude plugin.
 
-### Antigravity reporter: `~/.sitrep/antigravity-reporter.env`
-
-Read with `node --env-file` by the `sitrep-antigravity-reporter` service; unset keys fall back to `CODEX_REPORTER_*`.
-
-| Setting | Default | Meaning |
-|---|---|---|
-| `ANTIGRAVITY_REPORTER_SERVER_URL` | `http://127.0.0.1:7487` | Where reports go |
-| `ANTIGRAVITY_REPORTER_TOKEN` | empty | The server's admin secret, sent as `X-Sitrep-Token` |
-| `ANTIGRAVITY_REPORTER_CAPTURE` | `trace` | What this machine's Antigravity sessions send of their [record](#the-record): `off`, `trace` or `full` |
-| `ANTIGRAVITY_REPORTER_ACTIVITY_FEED` | on | Send the activity feed of a session someone is watching; on unless `off`, `false` or `0` |
-| `ANTIGRAVITY_CLI_DIR` | `~/.gemini/antigravity-cli` | Where `conversation_summaries.db` and CLI brain transcripts live |
-| `ANTIGRAVITY_IDE_DIR` | `~/.gemini/antigravity` | Fallback folder for desktop IDE brain transcripts |
-| `POLY_DATA` | `~/.poly` | Optional Poly data folder read to detect Poly-hosted sessions |
-| `ANTIGRAVITY_REPORTER_AGY_BIN` | `agy` | The `agy` executable checked once at startup for its version |
-
 ### Pi extension: `~/.sitrep/pi-reporter.env`
 
 Read once when Pi loads the extension; a missing file means every default.
@@ -604,9 +663,6 @@ its default.
 | Codex machine | `~/.codex/config.toml`, Codex's plugin cache, `~/.codex/.hook-trust/` | The marketplace and plugin entries `codex plugin` wrote, and the trust the install wrote for our hooks |
 | OpenCode machine | `~/.config/systemd/user/sitrep-opencode-reporter.service`, or `~/Library/LaunchAgents/dev.sitrep.opencode-reporter.plist` | The service. Its log: `journalctl --user -u sitrep-opencode-reporter`, or `~/.sitrep/opencode-reporter.log`; each line starts with its UTC time |
 | OpenCode machine | `~/.sitrep/opencode-reporter-state.json` | What opencode-reporter keeps across restarts: the dashboard deliveries it acted on and each session's git base (0600) |
-| Antigravity machine | `~/.sitrep/antigravity-reporter.env` | Antigravity reporter settings with the admin secret (0600) |
-| Antigravity machine | `~/.config/systemd/user/sitrep-antigravity-reporter.service`, or `~/Library/LaunchAgents/dev.sitrep.antigravity-reporter.plist` | The service. Its log: `journalctl --user -u sitrep-antigravity-reporter`, or `~/.sitrep/antigravity-reporter.log`; each line starts with its UTC time |
-| Antigravity machine | `~/.sitrep/antigravity-reporter-state.json` | What antigravity-reporter keeps across restarts: each session's git base (0600) |
 | Pi machine | `~/.pi/agent/extensions/sitrep-reporter.ts` (under `$PI_CODING_AGENT_DIR` when set) | The extension file that loads the reporter from the clone (0644) |
 | Pi machine | `~/.sitrep/pi-reporter.env` | The Pi extension's settings with the admin secret (0600) |
 | Pi machine | `~/.sitrep/pi-reporter.log` | The Pi extension's log; each line starts with its UTC time |
@@ -736,6 +792,10 @@ reporter installed on the machine. What each part needs:
 - **Codex:** the install copies the new plugin into Codex's cache, trusts its hooks again and restarts codex-reporter;
   the configs are kept.
 - **OpenCode:** the install restarts opencode-reporter; its config is kept.
+- **Antigravity:** SITREP's Antigravity reporter is withdrawn while it is rebuilt, so the install sets nothing up for it
+  and says so, once, with how to remove one. An install line that still names `--antigravity` beside other components
+  updates those as usual; named alone, it changes nothing. Remove one an earlier install set up
+  ([An Antigravity reporter](#an-antigravity-reporter)).
 - **Claude Code:** the install runs `claude plugin update`, so Claude Code takes the clone's new version. Then
   restart each open Claude Code session: quit it, then `claude --resume`, which keeps the conversation. New sessions
   take the new plugin at once. The same restart loads telemetry settings the install first wrote or changed. The
@@ -869,7 +929,8 @@ npx tsx scripts/doctor.ts
 It changes nothing. It checks Node, the clone and its build, the Claude plugin and its saved secret, and Claude Code's
 telemetry: the settings the install writes, that they send to where the plugin reports, and the headers helper, run as
 Claude Code runs it (its output is never printed). It checks the Codex plugin and its hook trust, the codex-reporter
-service, the opencode-reporter service and OpenCode's registration file (it never runs `opencode`), Pi's version, its
+service, the opencode-reporter service and OpenCode's registration file (it never runs `opencode`), an Antigravity
+reporter an earlier install left (a problem, with the command that removes it), Pi's version, its
 extension file (SITREP's, pointing at this clone) and `pi-reporter.env`, the server each reporter sends to
 (`/api/fleet/state`), and whether that server takes each admin secret a config here holds for it (codex-reporter's,
 Pi's, the telemetry token file's and, on the server machine, `server.env`'s). It
@@ -895,8 +956,6 @@ it; Settings → About gives the server's. Run them on that machine, in its clon
 | Read codex-reporter's log | `journalctl --user -u sitrep-codex-reporter -e` | `tail -n 50 ~/.sitrep/codex-reporter.log` |
 | Restart opencode-reporter | `systemctl --user restart sitrep-opencode-reporter` | `launchctl kickstart -k gui/$(id -u)/dev.sitrep.opencode-reporter` |
 | Read opencode-reporter's log | `journalctl --user -u sitrep-opencode-reporter -e` | `tail -n 50 ~/.sitrep/opencode-reporter.log` |
-| Restart antigravity-reporter | `systemctl --user restart sitrep-antigravity-reporter` | `launchctl kickstart -k gui/$(id -u)/dev.sitrep.antigravity-reporter` |
-| Read antigravity-reporter's log | `journalctl --user -u sitrep-antigravity-reporter -e` | `tail -n 50 ~/.sitrep/antigravity-reporter.log` |
 | Read the Pi extension's log | `tail -n 50 ~/.sitrep/pi-reporter.log` | the same |
 | Restart the server | `systemctl --user restart sitrep` | `launchctl kickstart -k gui/$(id -u)/dev.sitrep.server` |
 | Read the server's log | `journalctl --user -u sitrep -e` | `tail -n 50 ~/.sitrep/server.log` |
@@ -911,12 +970,13 @@ it; Settings → About gives the server's. Run them on that machine, in its clon
 | A machine's Codex hooks are off | Re-run `npx tsx scripts/install.ts --codex --apply`, which trusts them ([Codex hook trust](#codex-hook-trust)) |
 | A Codex session says "Answer in its terminal", "Answer in the Codex app" or "Answer in Poly" | Only threads in the machine's Codex daemon can be answered: CLI sessions and desktop-app remote projects. Desktop-app local projects (they read "Answer in the Codex app"), threads of Poly's own app-server ("Answer in Poly"), `codex exec`, CLI sessions started with `--no-daemon`, `--profile` or most `-c` overrides, and machines without the daemon are watch-only |
 | OpenCode sessions don't appear | Only OpenCode 2's background service is seen: the `opencode` terminal, the desktop app and `opencode run` while it is up. Not `--standalone`, `--server <url>`, `opencode acp`, a plain `opencode serve`, a disabled service, or OpenCode 1 (npm `opencode-ai`). Is opencode-reporter running? Its log reads `no OpenCode background service (<why>); waiting` while it finds none. Where OpenCode's state folder is not `~/.local/state`, set `XDG_STATE_HOME` in `~/.sitrep/codex-reporter.env` and restart the reporter. A session idle when the reporter started shows at its next event |
+| Machines shows an Antigravity reporter, or doctor says one is left on a machine | SITREP's Antigravity reporter is withdrawn while it is rebuilt. On that machine, update the clone ([Upgrade](#upgrade)), then remove it at once with `npx tsx scripts/uninstall.ts --antigravity --purge --apply` ([An Antigravity reporter](#an-antigravity-reporter)). Until it is removed, the one running keeps showing its sessions, but a report that carries the session's Antigravity plan is refused, and listed on Machines. Once its service starts it again (a log-in, a restart, a crash), it runs the updated clone's build, which does not read its config's names: it sends to `http://127.0.0.1:7487` with no secret, so its sessions stop showing or, on the server's own machine with an admin secret, its reports are refused |
 | A Pi session doesn't appear | It shows from its first message. Pi must be 1.6.1 or later and started without `--no-extensions`. The extension's log, `~/.sitrep/pi-reporter.log`, says why it reports nothing |
 | Pi says `Failed to load extension ".../sitrep-reporter.ts"` | The clone moved or was deleted: the extension file loads the reporter from the clone's path. Run `npx tsx scripts/install.ts --pi --apply` in the clone where it is now, then `/reload` in Pi |
 | Claude sessions show the old plugin after an upgrade (Machines: "outdated") | Run the machine's Update command (Machines), then restart (resume) the session, or start a new one |
 | A Claude session's usage and cost stay "—" or stop rising | Run `scripts/doctor.ts` on its machine. If Claude Code's telemetry is not set up, run `npx tsx scripts/install.ts --claude --token-stdin --apply` as in [Add a machine](#add-a-machine), then restart (resume) the session, since Claude Code reads the settings only at start. Refused telemetry exports are listed under that machine's "N refused" (401: a missing or wrong secret in `~/.sitrep/claude-otel-token`). Until the machine id exists, the headers helper fails and Claude Code sends nothing; doctor says so |
 | After an upgrade, a session's reporter reads "update" (Machines: "outdated"), and its asks and message box read "Answer in its terminal" | Its reporter is older than the server supports (claude-reporter 0.2.0, codex-reporter 0.3.0), so the dashboard cannot answer it. Run the machine's Update command, then restart (resume) each open Claude Code session; or update and restart codex-reporter ([Upgrade](#upgrade)) |
-| Nothing reports from a machine, and it has no id file (`~/.claude/sitrep-machine-id`, or under `$CLAUDE_CONFIG_DIR`) | Start codex-reporter or a Claude Code session; either creates it |
+| Nothing reports from a machine, and it has no id file (`~/.claude/sitrep-machine-id`, or under `$CLAUDE_CONFIG_DIR`) | Start codex-reporter, opencode-reporter or a Claude Code or Pi session; any of them creates it |
 | Nothing reports from a machine, and a reporter says this machine's id cannot be read | The reporter names the file, which cannot be read or holds no id; no reporter makes a new id over it. Fix its permission (`chmod 644`: the Hermes sidecar reads it as another user) or delete it. A new id makes a new machine row, and the old row stays in Machines until you Remove it |
 | The server does not start | Its log (`journalctl --user -u sitrep -e`, or `~/.sitrep/server.log`). It needs Node 24 |
 | The server stops when you log out of the server machine | `loginctl enable-linger $USER` |
@@ -946,7 +1006,7 @@ npx tsx scripts/uninstall.ts --apply
 ```
 
 With no component named it removes the reporters installed on the machine. Name components (`--server`, `--claude`,
-`--codex`, `--antigravity`, `--opencode`, `--pi`) to remove only those; the server goes only when `--server` is named. It stops and
+`--codex`, `--opencode`, `--pi`) to remove only those; the server goes only when `--server` is named. It stops and
 deletes the services, and removes both plugins and this repository's marketplaces with the providers' own commands:
 `claude plugin uninstall sitrep-reporter@sitrep --scope user` (which also deletes the plugin's saved options and secret), `claude plugin marketplace remove sitrep --scope user`,
 `codex plugin remove sitrep-codex@sitrep` (which also deletes Codex's cached copy) and
@@ -967,3 +1027,20 @@ Without `--purge`, `--server` keeps `~/.sitrep/server.env`, so install still tre
 points those reporters at this machine's old server address; `--purge`, or `--url` on that install, avoids it.
 Nothing you wrote in `~/.claude/settings.json` or `~/.codex/hooks.json` is touched, nor any OpenCode or Pi setting,
 and no provider session is deleted.
+
+### An Antigravity reporter
+
+SITREP 0.5.3 offered an Antigravity reporter (`--antigravity`). It is withdrawn while it is rebuilt: no install sets
+one up, and asking for one says so. To remove one installed before, update the clone first ([Upgrade](#upgrade)), then
+in it:
+
+```sh
+npx tsx scripts/uninstall.ts --antigravity --purge --apply
+```
+
+It stops and deletes the `sitrep-antigravity-reporter` user service; removes the `sitrep-antigravity` plugin from
+`~/.gemini/config/plugins/` where one is there, with `agy plugin uninstall sitrep-antigravity` when `agy` is on the
+`PATH`; and, with `--purge`, deletes its config `~/.sitrep/antigravity-reporter.env`, which holds the admin secret, its
+saved state `~/.sitrep/antigravity-reporter-state.json`, its log `~/.sitrep/antigravity-reporter.log` and its hook
+spool `~/.sitrep/antigravity-hooks.jsonl`. With no component named, the uninstaller removes it too, keeping the config
+unless `--purge` is given. Nothing else of Antigravity's is touched.

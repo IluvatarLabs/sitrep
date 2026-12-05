@@ -87,7 +87,8 @@ const SESSION_KEYS = ['gen_ai.conversation.id', 'session.id', 'ai.telemetry.meta
 const USAGE = ['input_tokens', 'prompt_tokens', 'output_tokens', 'completion_tokens', 'cache_read.input_tokens', 'cache_creation.input_tokens', 'cache_write.input_tokens'];
 const SPAN = new Set([
   ...SESSION_KEYS, ...USAGE.map((k) => `gen_ai.usage.${k}`), 'gen_ai.operation.name', 'gen_ai.request.model', 'gen_ai.response.model', 'gen_ai.request.reasoning.level',
-  'gen_ai.response.finish_reasons', 'gen_ai.agent.name', 'gen_ai.tool.name', 'gen_ai.tool.call.id', 'gen_ai.tool.call.arguments', 'error.type',
+  'gen_ai.response.finish_reasons', 'gen_ai.response.id', 'gen_ai.agent.name', 'gen_ai.tool.name', 'gen_ai.tool.call.id', 'gen_ai.tool.call.arguments',
+  'error.type',
 ]);
 /** A model request's operations: the conventions' inference and embeddings, and two older names instrumentations still send. */
 const REQUESTS = new Set(['chat', 'text_completion', 'generate_content', 'realtime_inference', 'embeddings', 'completion', 'generate']);
@@ -99,11 +100,15 @@ interface Span {
   id: string;
   /** Its app's root: it has no parent, or its parent is another process's (a trace that crossed services). */
   root: boolean;
+  /** Its parent's span id; null when it has none. */
+  parent: string | null;
   name: string;
   t0: number;
   t1: number;
   attrs: Map<string, AnyValue>;
   kind: 'request' | 'tool' | 'other' | null;
+  /** A tool call only by the tool or call it names, with no operation named. */
+  implied: boolean;
   /** It ended in an error: an Error status, or `error.type`, which the GenAI spans set on one (Recording Errors). */
   failed: boolean;
   /** Its status's message: read only to key a failed call's issue. */
@@ -117,20 +122,38 @@ function idOf(v: unknown, bytes: number): string | null {
 }
 
 const text = (a: Map<string, AnyValue>, key: string, max: number = LIMITS.short): string | null => str(a.get(key), max);
+/**
+ * A request's finish reason: the first entry of OTel's string array, or of a JSON array sent as a string (Goose's
+ * `'["stop"]'`), or a bare string. A string that starts as an array but does not parse as one names no reason: null.
+ */
+function finishReasonOf(v: AnyValue | undefined): string | null {
+  const fromArray = str(list(field(v?.arrayValue, 'values'))[0] as AnyValue | undefined, LIMITS.short);
+  if (fromArray !== null) return fromArray;
+  const raw = str(v, LIMITS.short);
+  if (raw === null || !raw.startsWith('[')) return raw;
+  try {
+    const first = list(JSON.parse(raw))[0];
+    return typeof first === 'string' && first !== '' ? first.slice(0, LIMITS.short) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** A request's model: the one that answered (`gen_ai.response.model`) before the one asked for. */
 const modelOf = (a: Map<string, AnyValue>): string | null => text(a, 'gen_ai.response.model') ?? text(a, 'gen_ai.request.model');
 
 /**
  * A span as the record reads it. Its kind is from `gen_ai.operation.name`; with no operation named, a tool call when it names a
  * tool or a call (as Pydantic AI's do), else a model request when it names a model, in the established ingestion's order: a model
- * request, a tool call, another GenAI operation, or null for a span the conventions do not cover.
+ * request, a tool call, another GenAI operation, or null for a span the conventions do not cover. A tool call by name alone that
+ * sits inside a named one of the same tool is that call's own step (stepOf).
  */
 function spanOf(s: unknown, now: number): Span {
   const attrs = attributesOf(s, SPAN);
   const op = text(attrs, 'gen_ai.operation.name');
   const named = op ?? (text(attrs, 'gen_ai.tool.name') ?? text(attrs, 'gen_ai.tool.call.id') ? 'execute_tool' : null);
   const kind = named === 'execute_tool' ? 'tool' : named !== null ? (REQUESTS.has(named) ? 'request' : 'other') : modelOf(attrs) === null ? null : 'request';
-  const [trace, id] = [idOf(field(s, 'traceId'), 16), idOf(field(s, 'spanId'), 8)];
+  const [trace, id, parent] = [idOf(field(s, 'traceId'), 16), idOf(field(s, 'spanId'), 8), idOf(field(s, 'parentSpanId'), 8)];
   const status = field(s, 'status');
   const message = field(status, 'message');
   const t0 = ms(field(s, 'startTimeUnixNano')) ?? now;
@@ -139,12 +162,14 @@ function spanOf(s: unknown, now: number): Span {
     trace: trace ?? '',
     id: id ?? '',
     // SpanFlags (trace.proto): 0x100, whether the parent's being remote is known, and 0x200, that it is.
-    root: idOf(field(s, 'parentSpanId'), 8) === null || (Number(field(s, 'flags') ?? 0) & 0x300) === 0x300,
+    root: parent === null || (Number(field(s, 'flags') ?? 0) & 0x300) === 0x300,
+    parent,
     name: typeof field(s, 'name') === 'string' ? (field(s, 'name') as string) : '',
     t0,
     t1: ms(field(s, 'endTimeUnixNano')) ?? t0,
     attrs,
     kind,
+    implied: op === null && kind === 'tool',
     failed: field(status, 'code') === 2 || text(attrs, 'error.type') !== null,
     why: typeof message === 'string' && message.trim() !== '' ? message : null,
   };
@@ -162,6 +187,25 @@ function tokensOf(a: Map<string, AnyValue>): UsageTokens | null {
   if (input === null && output === null) return null;
   const [cacheRead, cacheWrite] = [n('cache_read.input_tokens') ?? 0, n('cache_creation.input_tokens') ?? n('cache_write.input_tokens') ?? 0];
   return { input: Math.max(0, (input ?? 0) - cacheRead - cacheWrite), output: output ?? 0, cacheRead, cacheWrite, cacheWrite1h: 0 };
+}
+
+/** What a model request span reports of its request: its model, its response id (`gen_ai.response.id`) and its tokens. */
+const requestOf = (s: Span): string => JSON.stringify([modelOf(s.attrs), str(s.attrs.get('gen_ai.response.id'), Number.MAX_SAFE_INTEGER), tokensOf(s.attrs)]);
+
+/**
+ * Whether a span is its parent's own step rather than a call or request of its own. A tool span that names a tool but no
+ * operation, inside a tool call that names its operation and the same tool (Qwen Code's execution span inside its `execute_tool`
+ * span). A model request span inside a model request span that reports the same model, the same response id (or none on both)
+ * and the same token counts (or none on both): Goose's `stream_response_from_provider` span inside its `chat` span, each
+ * recording that request's one response.
+ */
+function stepOf(s: Span, parent: Span): boolean {
+  if (s.trace !== parent.trace || s.kind !== parent.kind) return false;
+  if (s.kind === 'tool') {
+    const tool = text(s.attrs, 'gen_ai.tool.name', Number.MAX_SAFE_INTEGER);
+    return s.implied && !parent.implied && tool !== null && tool === text(parent.attrs, 'gen_ai.tool.name', Number.MAX_SAFE_INTEGER);
+  }
+  return s.kind === 'request' && requestOf(s) === requestOf(parent);
 }
 
 type Source = ReturnType<typeof sourceOf>;
@@ -246,6 +290,14 @@ export function sessionsOf(resourceSpans: readonly unknown[], ctx: TraceContext)
     }
     return { source: sourceOf(attributesOf(field(rs, 'resource'), RESOURCE), address), spans };
   });
+  // A span that is its parent's own step (stepOf) is nested under it as an observability tool's trace tree shows it, not a second
+  // call or request: it adds no row, and counts no failure or tokens again. Only a parent in the same export is seen.
+  const byId = new Map(resources.flatMap(({ spans }) => spans.map((s) => [`${s.trace}/${s.id}`, s] as const)));
+  const steps = resources.flatMap(({ spans }) => spans.filter((s) => {
+    const parent = byId.get(`${s.trace}/${s.parent ?? ''}`);
+    return parent !== undefined && stepOf(s, parent);
+  }));
+  for (const s of steps) s.kind = 'other';
   const apps = new Map<string, Source>();
   for (const { source, spans } of resources) for (const s of spans) if (s.kind !== null && !apps.has(s.trace)) apps.set(s.trace, source);
   const kept = new Map<string, { app: Source; spans: Span[] }>();
@@ -320,7 +372,7 @@ function sessionOf({ source, id, spans, traces: own }: Group, { now, traces, sto
     name = text(s.attrs, 'gen_ai.agent.name', LIMITS.name) ?? name;
     if (s.kind === 'request') {
       const [m, tokens, level] = [modelOf(s.attrs), tokensOf(s.attrs), text(s.attrs, 'gen_ai.request.reasoning.level')];
-      const stop = str(list(field(s.attrs.get('gen_ai.response.finish_reasons')?.arrayValue, 'values'))[0] as AnyValue | undefined, LIMITS.short);
+      const stop = finishReasonOf(s.attrs.get('gen_ai.response.finish_reasons'));
       rows.push({ id: s.id, kind: 'request', agentId: null, t0: s.t0, t1: s.t1, model: m, effort: level, tokens, stop });
       const tier = tokens && tokens.input + tokens.cacheRead + tokens.cacheWrite > longLine(m ?? '') ? 'long' : 'std';
       if (tokens) requests.push({ requestId: `${s.trace}${s.id}`, agentId: null, t: Math.min(s.t1, now), usage: { model: m ?? 'unknown', tier, tokens } });
