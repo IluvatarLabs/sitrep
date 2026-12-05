@@ -103,7 +103,16 @@ svg.i.logo {
   margin: 0 0.3em;
 }
 
-/* ---- a name cut in the middle (ui/MidCut): the head gives way to "…", the tail never shrinks; spaces kept at the cut -- */
+/* ---- a title on one line (ui/Title): its start, then "…" where it does not fit --------------------------------------- */
+.ui-title {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- an id, path or branch cut in the middle (ui/MidCut): the head gives way to "…", the tail never shrinks ---------- */
 .ui-midcut {
   display: inline-flex;
   min-width: 0;

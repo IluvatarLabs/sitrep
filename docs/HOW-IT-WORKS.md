@@ -6,7 +6,8 @@
  laptop        Claude Code ── plugin ───────────────┐
  workstation   Codex ──────── plugin + reporter ────┤
                OpenCode ───── reporter ─────────────┼──▶  SITREP server  ──▶  your browser (live)
-               Pi ─────────── extension ────────────┤     (Node, SQLite)  ──▶  your phone
+               Antigravity ── reporter ─────────────┤     (Node, SQLite)  ──▶  your phone
+               Pi ─────────── extension ────────────┤
  server        Hermes ─────── read-only sidecar ────┤
                any app ────── OpenTelemetry ────────┘
 ```
@@ -19,6 +20,7 @@
 | The Codex plugin, `sitrep-codex`, and `codex-reporter` | Each machine that runs Codex | The plugin's hooks write to a local spool; the reporter service reads the spool, Codex's session files and the Codex daemon, and sends the reports |
 | `hermes-reporter` | Beside Hermes, as a sidecar | Reads Hermes's own store read-only and reports its sessions. It never answers |
 | `opencode-reporter` | Each machine that runs OpenCode | Follows OpenCode's background service through OpenCode's own client and reports its sessions, their asks and their answers |
+| `antigravity-reporter` | Each machine that runs the Antigravity CLI, macOS or Linux | Reads the Antigravity CLI's own store (`~/.gemini/antigravity-cli`) read-only, and which conversations a running `agy` holds open (`lsof` on macOS, `/proc` on Linux; `ps` on both; any other system is refused at install), and reports their sessions. Nothing is installed into Antigravity, and it never answers |
 | The Pi extension, `pi-reporter` | Inside each Pi session | Reports the session from inside Pi. It never answers |
 | OpenTelemetry traces | Any app with an OpenTelemetry SDK | The app's own exporter sends its traces to the server, which shows each conversation as a session. It never answers ([OpenTelemetry traces](OPERATIONS.md#opentelemetry-traces)) |
 | The dashboard | Your browser | Served by the server and updated live |
@@ -68,7 +70,9 @@ yours.
   a desktop-app local project, a thread of Poly's own app-server, a machine without the daemon) are shown, not answered.
 - **OpenCode** sessions, which the reporter sees only in OpenCode's background service, are answered through it: Allow
   once, Deny with or without a reason, and OpenCode's questions.
-- **Pi** and **Hermes** sessions, and those of apps that send OpenTelemetry traces, are shown, not answered.
+- **Antigravity** sessions (`agy` in a terminal, `agy -p`, and `agy acp` as an app starts it), **Pi** and **Hermes** sessions,
+  and those of apps that send OpenTelemetry traces, are shown, not answered. A session an app started with `agy acp` is
+  answered in that app: Antigravity does not record which app it was.
 
 Where a Claude Code or Codex session can be answered you can also send it a message or `/compact`; a Claude Code session
 also takes `/clear`. An OpenCode session takes neither from the dashboard: type them in OpenCode.
@@ -81,7 +85,7 @@ That is all SITREP does to a session. It never controls a terminal, and never st
   requests too. A fast-mode request is priced at the model's fast rate.
 - **Codex:** from the usage Codex records for each response in its session files, at the tier Codex recorded for it
   (fast, flex or ultrafast); a response with no recorded tier is priced at the standard rate.
-- **OpenCode, Pi and Hermes:** from the tokens each records per model.
+- **OpenCode, Antigravity, Pi and Hermes:** from the tokens each records per model.
 - **Apps that send OpenTelemetry traces:** from the tokens on each model call's span, each call counted once.
 
 The server prices the tokens with LiteLLM's public price table, plus your own overrides. Every cost is an estimate and

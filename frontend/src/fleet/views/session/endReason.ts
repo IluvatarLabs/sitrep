@@ -1,5 +1,5 @@
 // Why a session ended, in words. Claude Code reports its SessionEnd hook's own reason (`clear`, `resume`, `logout`,
-// `prompt_input_exit`, `other`); the Codex reporter reports `other`; the Pi reporter reports Pi's `session_shutdown` reason
+// `prompt_input_exit`, `other`); the Codex and Antigravity reporters report `other`; the Pi reporter reports Pi's `session_shutdown` reason
 // (`quit`, `new`, `resume`, `fork`); the server writes `heartbeat lost` for one it dropped after it went offline.
 import { END_WORDS } from "../../../../../server/src/fleet/protocol";
 

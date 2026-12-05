@@ -155,7 +155,7 @@
   color: var(--warn-text);
 }
 
-/* A name cut in the middle (ui/MidCut), then the harness's logo. */
+/* A name ending in "…" where it does not fit (ui/Title), then the harness's logo. */
 .wv-name,
 .wv-who {
   display: flex;

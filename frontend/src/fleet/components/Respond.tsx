@@ -226,7 +226,7 @@ export function AnswerBody(props: { s: SessionView; now: number; serverFeedOn: b
   else if (signedIn) {
     // A message replaces the open ask only while its form shows and the ask takes a reply.
     const pending = replyable ? (detail?.ask.kind ?? null) : null;
-    const box: ComposeProps = { name: s.name, agent, commands, pending, busy, error, draft, onDraft: setDraft, onSend: (text) => void send(text), confirmClear: clearAsked, onConfirmClear: setClearAsked };
+    const box: ComposeProps = { name: s.name, surface: s.hostSurface, agent, commands, pending, busy, error, draft, onDraft: setDraft, onSend: (text) => void send(text), confirmClear: clearAsked, onConfirmClear: setClearAsked };
     compose = <Compose {...box} />;
   }
 

@@ -183,29 +183,42 @@ function spanOf(s: unknown, now: number): Span {
  */
 function tokensOf(a: Map<string, AnyValue>): UsageTokens | null {
   const n = (k: string): number | null => count(a.get(`gen_ai.usage.${k}`));
-  const [input, output] = [n('prompt_tokens') ?? n('input_tokens'), n('completion_tokens') ?? n('output_tokens')];
+  const [input, output] = totalsOf(a);
   if (input === null && output === null) return null;
   const [cacheRead, cacheWrite] = [n('cache_read.input_tokens') ?? 0, n('cache_creation.input_tokens') ?? n('cache_write.input_tokens') ?? 0];
   return { input: Math.max(0, (input ?? 0) - cacheRead - cacheWrite), output: output ?? 0, cacheRead, cacheWrite, cacheWrite1h: 0 };
 }
 
-/** What a model request span reports of its request: its model, its response id (`gen_ai.response.id`) and its tokens. */
-const requestOf = (s: Span): string => JSON.stringify([modelOf(s.attrs), str(s.attrs.get('gen_ai.response.id'), Number.MAX_SAFE_INTEGER), tokensOf(s.attrs)]);
+/** The completion a model request span reports, by the id the conventions give it (`gen_ai.response.id`); null when it names none. */
+const responseOf = (s: Span): string | null => str(s.attrs.get('gen_ai.response.id'), Number.MAX_SAFE_INTEGER);
+
+/** A request span's input count, cached part included, and its output count, each null when it reports none. */
+function totalsOf(a: Map<string, AnyValue>): [number | null, number | null] {
+  const n = (k: string): number | null => count(a.get(`gen_ai.usage.${k}`));
+  return [n('prompt_tokens') ?? n('input_tokens'), n('completion_tokens') ?? n('output_tokens')];
+}
 
 /**
- * Whether a span is its parent's own step rather than a call or request of its own. A tool span that names a tool but no
- * operation, inside a tool call that names its operation and the same tool (Qwen Code's execution span inside its `execute_tool`
- * span). A model request span inside a model request span that reports the same model, the same response id (or none on both)
- * and the same token counts (or none on both): Goose's `stream_response_from_provider` span inside its `chat` span, each
- * recording that request's one response.
+ * Whether a model request span directly inside another can be the same request: the same operation, no other response, and,
+ * when neither names a response, no other input or output count than the outer reports. Where one names it, counts are no
+ * test: two reports of one response can count its input by different rules, with its cached part or without.
+ */
+function sameRequest(inner: Span, outer: Span): boolean {
+  const differ = (a: string | number | null, b: string | number | null): boolean => a !== null && b !== null && a !== b;
+  const [mine, theirs] = [responseOf(inner), responseOf(outer)];
+  const [counts, outerCounts] = [totalsOf(inner.attrs), totalsOf(outer.attrs)];
+  const sameCounts = mine !== null || theirs !== null || (!differ(counts[0], outerCounts[0]) && !differ(counts[1], outerCounts[1]));
+  return text(inner.attrs, 'gen_ai.operation.name') === text(outer.attrs, 'gen_ai.operation.name') && !differ(mine, theirs) && sameCounts;
+}
+
+/**
+ * Whether a span is its parent's own step rather than a call of its own: a tool span that names a tool but no operation, inside
+ * a tool call that names its operation and the same tool (Qwen Code's execution span inside its `execute_tool` span).
  */
 function stepOf(s: Span, parent: Span): boolean {
-  if (s.trace !== parent.trace || s.kind !== parent.kind) return false;
-  if (s.kind === 'tool') {
-    const tool = text(s.attrs, 'gen_ai.tool.name', Number.MAX_SAFE_INTEGER);
-    return s.implied && !parent.implied && tool !== null && tool === text(parent.attrs, 'gen_ai.tool.name', Number.MAX_SAFE_INTEGER);
-  }
-  return s.kind === 'request' && requestOf(s) === requestOf(parent);
+  if (s.trace !== parent.trace || s.kind !== 'tool' || parent.kind !== 'tool') return false;
+  const tool = text(s.attrs, 'gen_ai.tool.name', Number.MAX_SAFE_INTEGER);
+  return s.implied && !parent.implied && tool !== null && tool === text(parent.attrs, 'gen_ai.tool.name', Number.MAX_SAFE_INTEGER);
 }
 
 type Source = ReturnType<typeof sourceOf>;
@@ -291,12 +304,46 @@ export function sessionsOf(resourceSpans: readonly unknown[], ctx: TraceContext)
     return { source: sourceOf(attributesOf(field(rs, 'resource'), RESOURCE), address), spans };
   });
   // A span that is its parent's own step (stepOf) is nested under it as an observability tool's trace tree shows it, not a second
-  // call or request: it adds no row, and counts no failure or tokens again. Only a parent in the same export is seen.
-  const byId = new Map(resources.flatMap(({ spans }) => spans.map((s) => [`${s.trace}/${s.id}`, s] as const)));
-  const steps = resources.flatMap(({ spans }) => spans.filter((s) => {
-    const parent = byId.get(`${s.trace}/${s.parent ?? ''}`);
+  // call: it neither adds a row nor counts a failure again. Only a parent in the same export is seen.
+  const all = resources.flatMap(({ spans }) => spans);
+  const byId = new Map(all.map((s) => [`${s.trace}/${s.id}`, s] as const));
+  const parentOf = (s: Span): Span | undefined => byId.get(`${s.trace}/${s.parent ?? ''}`);
+  const steps = all.filter((s) => {
+    const parent = parentOf(s);
     return parent !== undefined && stepOf(s, parent);
-  }));
+  });
+  // One model request in two spans, as Goose reports each: a request span directly inside another that can be the same request
+  // (sameRequest; an embedding inside a chat is a call of its own), and is the only one inside it that can, or the only one that
+  // names the outer's response (a retried call's answered attempt; the failed ones stay requests with no tokens). The outer span
+  // is the call as its caller saw it, start to end, as the conventions define an inference span; the inner one is nearer the
+  // provider and can report what the outer leaves out (Goose's outer span has no field for cached input). So the request is the
+  // outer's row, with each figure the inner reports in place of the outer's, and the inner adds nothing; a chain of them is
+  // folded from its innermost span out, whatever order the export holds them in. Every other request inside a span is one of
+  // its own, and the outer keeps its own figures when none inside it is the same request: a span that reports the sum of the
+  // requests inside it counts beside them, as no figure says it is a sum. Only a parent in the same export is seen.
+  const inside = new Map<Span, Span[]>();
+  for (const s of all) {
+    const parent = parentOf(s);
+    if (s.kind === 'request' && parent?.kind === 'request' && sameRequest(s, parent)) inside.set(parent, [...(inside.get(parent) ?? []), s]);
+  }
+  const innerOf = new Map<Span, Span>();
+  for (const [outer, kids] of inside) {
+    const named = kids.filter((s) => responseOf(s) !== null && responseOf(s) === responseOf(outer));
+    const inner = named.length === 1 ? named[0] : kids.length === 1 ? kids[0] : undefined;
+    if (inner !== undefined) innerOf.set(outer, inner);
+  }
+  const folded = new Set<Span>();
+  for (const top of innerOf.keys()) {
+    const chain: [Span, Span][] = [];
+    for (let outer = top, inner = innerOf.get(outer); inner !== undefined && !folded.has(outer); outer = inner, inner = innerOf.get(outer)) {
+      folded.add(outer);
+      chain.push([outer, inner]);
+    }
+    for (const [outer, inner] of chain.reverse()) {
+      outer.attrs = new Map([...outer.attrs, ...inner.attrs]);
+      steps.push(inner);
+    }
+  }
   for (const s of steps) s.kind = 'other';
   const apps = new Map<string, Source>();
   for (const { source, spans } of resources) for (const s of spans) if (s.kind !== null && !apps.has(s.trace)) apps.set(s.trace, source);

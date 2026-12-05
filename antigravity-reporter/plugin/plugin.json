@@ -1,6 +1,0 @@
-{
-  "name": "sitrep-antigravity",
-  "version": "0.5.4",
-  "description": "SITREP: records bounded, redacted Antigravity hook events to a local spool for the antigravity-reporter. Never decides anything, never touches the network.",
-  "logo": "assets/logo.svg"
-}

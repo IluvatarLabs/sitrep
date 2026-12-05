@@ -12,8 +12,8 @@ import { BOARD_COLUMNS, buildBoard, CARDS_PER_PAGE, EMPTY_COLUMN, planFigures, t
 import { stateOf } from "../states";
 import { readJson, writeJson } from "../storage";
 import type { Kpis, SessionView } from "../types";
-import { MidCut } from "../ui/MidCut";
 import { Station, stationColor, stationWord } from "../ui/Station";
+import { Title } from "../ui/Title";
 import { Unknown } from "../ui/Unknown";
 import { IconChevron } from "./Icons";
 import { PageNav } from "./PageNav";
@@ -33,16 +33,13 @@ function stepsWord(n: number): string {
   return n === 1 ? "1 step" : `${n} steps`;
 }
 
-/**
- * A session's name with its state's mark: a card's title, or the head of a lane. The name is cut in the middle (ui/MidCut), so
- * sessions whose names differ only at their end stay apart on the board.
- */
+/** A session's name with its state's mark: a card's title, or the head of a lane, ending in "…" where it does not fit (ui/Title). */
 function NameTag({ cls, s, size }: { cls: string; s: SessionView; size: number }) {
   return (
     <div className={cls}>
       <Station kind={stateOf(s)} label size={size} />
       <b>
-        <MidCut text={s.name} />
+        <Title text={s.name} />
       </b>
     </div>
   );

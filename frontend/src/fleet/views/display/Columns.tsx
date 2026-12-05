@@ -7,7 +7,7 @@ import { hashFor } from "../../../route";
 import { STATE_WORD, stateOf } from "../../states";
 import type { SessionView } from "../../types";
 import { Dots } from "../../ui/Dots";
-import { MidCut } from "../../ui/MidCut";
+import { Title } from "../../ui/Title";
 import { HarnessName } from "../../components/Chips";
 import { providerInfo } from "../../provider";
 import { Station, stationWord } from "../../ui/Station";
@@ -77,7 +77,7 @@ function Session({ s, wall }: { s: SessionView; wall: Wall }) {
       <a className="wv-item wv-b-row" data-state={state} href={hashFor("session", s.id)} onClick={wall.onLeave}>
         <Station kind={state} label />
         <span className="wv-name">
-          <MidCut text={s.name} />
+          <Title text={s.name} />
           <Logo />
           <HarnessName provider={s.provider} spoken />
         </span>

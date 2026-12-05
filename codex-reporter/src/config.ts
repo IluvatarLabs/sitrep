@@ -1,5 +1,5 @@
-// The reporters' shared configuration: the environment, or a `.env` file in the working directory, like the server's. codex-reporter
-// and hermes-reporter both read it, so one env file serves both.
+// The reporters' shared configuration: the environment, or a `.env` file in the working directory, like the server's. codex-reporter,
+// opencode-reporter, antigravity-reporter and hermes-reporter all read it, so one env file serves them all.
 //
 //   CODEX_REPORTER_SERVER_URL     the dashboard server (default http://127.0.0.1:7487, the server's default port)
 //   CODEX_REPORTER_TOKEN          the admin secret, sent as X-Sitrep-Token

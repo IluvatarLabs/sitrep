@@ -8,10 +8,11 @@ belong to their owners; the dashboard shows them to name the harness or operatin
 Simple Icons 16.36.0 (https://github.com/simple-icons/simple-icons): `icons/claude.svg`, `icons/apple.svg`,
 `icons/ubuntu.svg` and `icons/linux.svg`, under CC0 1.0 Universal. No notice is required; the source is recorded here.
 
-## OpenAI
+## OpenAI, Antigravity, Hermes Agent, OpenCode, Pi, GitHub Copilot, Goose and Qwen
 
-Lobe Icons (https://github.com/lobehub/lobe-icons), package `@lobehub/icons-static-svg` 1.101.0: `icons/openai.svg`, under
-the license below.
+Lobe Icons (https://github.com/lobehub/lobe-icons), package `@lobehub/icons-static-svg`: `icons/openai.svg` from 1.101.0, and
+`icons/antigravity.svg`, `icons/hermesagent.svg`, `icons/opencode.svg`, `icons/pi.svg`, `icons/githubcopilot.svg`,
+`icons/goose.svg` and `icons/qwen.svg` from 1.107.0, under the license below.
 
 ```text
 MIT License

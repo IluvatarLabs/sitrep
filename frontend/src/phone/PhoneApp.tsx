@@ -22,6 +22,7 @@ import { Dots } from "../fleet/ui/Dots";
 import { MidCut } from "../fleet/ui/MidCut";
 import { Panel } from "../fleet/ui/Panel";
 import { Station } from "../fleet/ui/Station";
+import { Title } from "../fleet/ui/Title";
 import { useFleet } from "../fleet/useFleet";
 import { useNow } from "../fleet/useNow";
 import { RespondProvider, useLastSeen, useRespond } from "../fleet/useRespond";
@@ -57,7 +58,7 @@ function Row({ item, now, machine }: { item: QueueItem; now: number; machine: st
             <WaitClock since={item.since} now={now} />
           </span>
           <b className="phone-who">
-            <MidCut text={item.who} />
+            <Title text={item.who} />
           </b>
         </span>
         <Dots className="phone-meta is-oneline" items={[item.kind, <Model key="model" provider={s.provider} m={item.loop} />, machine]} />

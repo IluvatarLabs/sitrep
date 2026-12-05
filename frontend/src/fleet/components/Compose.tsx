@@ -25,6 +25,8 @@ function offWords(edge: "off" | "cant", reason: CantReason, machine: string, app
   if (edge === "off") return { head: "Answering is off", why: "The server's answering or activity feed setting, or this session's respond option, is off." };
   if (!isKnownProvider(provider)) {
     const why = reason === "managed" ? `The dashboard answers this ${app} session's permission requests and questions; messages are typed in ${app}.` : `The dashboard observes ${app} sessions; it does not answer them.`;
+    // `agy acp` runs for an app that names itself nowhere Antigravity keeps (provider SURFACE "ACP client").
+    if (provider === "antigravity" && surface?.trim() === "acp") return { head: "Answer in the app that started it", why: `It runs in agy acp, started by an app over the Agent Client Protocol, which Antigravity does not record. ${why}` };
     return { head: `Answer in ${app}`, why };
   }
   // Where the session is answered instead: its terminal, or the app that runs it (provider placeOf: Poly).
@@ -99,8 +101,8 @@ function ClearConfirm({ name, onCancel, onClear }: { name: string; onCancel: () 
   );
 }
 
-/** The completions for a half-typed command, above the box. */
-function CommandList({ matches, highlight, onChoose }: { matches: SlashCommand[]; highlight: number; onChoose: (name: string) => void }) {
+/** The completions for a half-typed command, above the box; `others` says where the rest are sent. */
+function CommandList({ matches, highlight, onChoose, others }: { matches: SlashCommand[]; highlight: number; onChoose: (name: string) => void; others: string }) {
   const option = (c: SlashCommand, on: boolean) => (
     <button key={c.name} type="button" role="option" aria-selected={on} className="compose-command" onClick={() => onChoose(c.name)}>
       <span className="compose-command-name">{c.name}</span>
@@ -110,7 +112,7 @@ function CommandList({ matches, highlight, onChoose }: { matches: SlashCommand[]
   return (
     <div className="compose-commands" role="listbox" aria-label="Commands">
       {matches.map((c, i) => option(c, i === highlight))}
-      <div className="compose-commands-foot">Other commands are terminal-only.</div>
+      <div className="compose-commands-foot">{others}</div>
     </div>
   );
 }
@@ -118,6 +120,8 @@ function CommandList({ matches, highlight, onChoose }: { matches: SlashCommand[]
 export interface ComposeProps {
   /** The session's name, and the loop a message goes to. */
   name: string;
+  /** Where it runs (SessionView.hostSurface), which says where a command this box can't send is typed instead. */
+  surface: string | null;
   agent: string;
   /** The commands this session's provider takes from the dashboard. */
   commands: readonly SlashCommand[];
@@ -138,6 +142,9 @@ export function Compose(props: ComposeProps) {
   const [highlight, setHighlight] = useState(0);
   const { word, known, matches } = readSlash(draft, commands);
   const hint = placeholderFor(pending, name);
+  // A session an app runs has no terminal, and what that app sends on is the app's own (Poly passes a typed command on, but not
+  // one Claude Code keeps for its terminal), so the words for it hold of any app.
+  const inApp = placeOf(props.surface).app;
 
   // One line above the box at most: the confirmation, else what is wrong with the command typed, else what a reply does.
   let note = null;
@@ -151,13 +158,13 @@ export function Compose(props: ComposeProps) {
     const sendable = commands.map((c) => c.name).join(" and ");
     note = (
       <div className="compose-error">
-        {word} runs only in the terminal. From here you can send {sendable}.
+        {word} {inApp ? "can't be sent from here" : "runs only in the terminal"}. From here you can send {sendable}.
       </div>
     );
   } else if (known && draft.trim() !== word) {
     note = (
       <div className="compose-error">
-        {word} takes nothing after it from here. Send {word} on its own, or use the terminal.
+        {word} takes nothing after it from here. Send {word} on its own{inApp ? "" : ", or use the terminal"}.
       </div>
     );
   } else if (pending && draft.trim() && !word) {
@@ -177,7 +184,7 @@ export function Compose(props: ComposeProps) {
     if (!text || busy) return;
     if (text.startsWith("/")) {
       const command = commands.find((c) => c.name === text);
-      // Anything else typed after a slash runs only in the terminal; the line above the box says so.
+      // Anything else typed after a slash is not sent from here; the line above the box says where it goes.
       if (!command) return;
       if (command.command === "clear") return props.onConfirmClear(true);
     }
@@ -200,7 +207,7 @@ export function Compose(props: ComposeProps) {
 
   return (
     <div className="compose">
-      {matches.length > 0 && !props.confirmClear ? <CommandList matches={matches} highlight={highlight} onChoose={edit} /> : null}
+      {matches.length > 0 && !props.confirmClear ? <CommandList matches={matches} highlight={highlight} onChoose={edit} others={inApp ? "Other commands can't be sent from here." : "Other commands are terminal-only."} /> : null}
       {note}
       {props.error ? (
         <div className="compose-error" role="alert">

@@ -173,11 +173,12 @@ export function receiptOf(frame: Exclude<Frame, "form" | "hidden">, x: { detail:
     case "terminal": {
       if (!closed) return null;
       let there: ReactNode = null;
+      // Only what the reporter said is shown (AskClose.answer, planApproved). A reporter that does not know the answer sends
+      // none: codex-reporter for anything answered in Codex, the Claude plugin for a permission an app answered.
+      const said = closed.answer ?? "";
       if (detail.ask.kind === "plan" && closed.planApproved) there = "Plan approved.";
-      // A Claude Code session's reporter says allowed or denied of every permission answered there but one an app answered,
-      // which comes with no word of which way (AskClose.answer null): none is claimed, whatever the app.
-      else if (!(detail.ask.kind === "permission" && s.provider === "claude" && closed.answer !== "allowed" && closed.answer !== "denied")) {
-        const words = detail.ask.kind === "plan" ? "No, keep planning" : detail.ask.kind !== "permission" ? (closed.answer ?? "") : closed.answer === "denied" ? "Denied" : "Allowed";
+      else if (said && (detail.ask.kind !== "permission" || said === "allowed" || said === "denied")) {
+        const words = detail.ask.kind !== "permission" ? said : said === "denied" ? "Denied" : "Allowed";
         there = (
           <>
             Answer: <Q>{words}</Q>.

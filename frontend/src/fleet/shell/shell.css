@@ -303,7 +303,7 @@ body.shell-resizing * {
   background: var(--frame-on);
   box-shadow: inset 2px 0 0 var(--ink);
 }
-:is(.shell-item[aria-current="page"], .shell-mach-row.is-on, .shell-sess[aria-current="page"]) :is(.shell-mach-id, .shell-mach-count, .shell-mach-os, .shell-sess-clock, .shell-sess-l2) {
+:is(.shell-item[aria-current="page"], .shell-mach-row.is-on, .shell-sess[aria-current="page"]) :is(.shell-mach-id, .shell-mach-count, .shell-mach-os, .shell-sess-clock, .shell-sess-l2, .shell-sess-l3) {
   color: var(--ink-2);
 }
 
@@ -441,7 +441,8 @@ body.shell-resizing * {
 .shell-sess[aria-current="page"] .shell-sess-name {
   font-weight: 600;
 }
-/* Details: two lines, the second under the name (past the mark): the model, the plan's steps done, the loops running. */
+/* Details: three lines, the second and third under the name (past the mark): the model and its effort; then the context bar
+   with the plan's steps done and the loops running at its right end. */
 .shell-sess.is-detailed {
   flex-direction: column;
   align-items: stretch;
@@ -450,7 +451,8 @@ body.shell-resizing * {
   padding-bottom: var(--s1);
 }
 .shell-sess-l1,
-.shell-sess-l2 {
+.shell-sess-l2,
+.shell-sess-l3 {
   display: flex;
   align-items: center;
   gap: var(--s2);
@@ -459,41 +461,43 @@ body.shell-resizing * {
 .shell-sess-l1 {
   min-height: 22px;
 }
-.shell-sess-l2 {
-  min-height: 20px;
+.shell-sess-l2,
+.shell-sess-l3 {
+  min-height: var(--lh-xs);
   padding-left: var(--s5);
   font-size: var(--t-xs);
   line-height: var(--lh-xs);
   color: var(--muted);
 }
-/* The figures never shrink; the model's name gives way first, with "…", never its effort word or bars (its id is the title).
-   The harness logo is on the row's first line, so the chip here goes without it. */
-.shell-sess-l2 {
-  gap: var(--s1);
+/* The model has the line to itself and is never cut: at the default 252 px the longest a harness reports in a nested row
+   ("Gemini 4 Hydrogen xhigh ▮▮▮▮▮", 185 px) is wider than the line (159 px), so there, and only there, its effort (word and
+   bars held together) goes under its name; an id longer than the whole line breaks at its hyphens. So a row is taller only by
+   the lines its model needs, which change only with its model or its effort. The harness logo is on the row's first line, so
+   the model here goes without it. */
+.shell-sess-l2 > .model {
+  flex-wrap: wrap;
+  row-gap: 0;
+  white-space: normal;
 }
-.shell-sess-l2 > .chip {
-  flex: 0 1 auto;
-}
-.shell-sess-l2 > .chip > svg:first-child {
+.shell-sess-l2 > .model > svg:first-child {
   display: none;
 }
-.shell-sess-l2 > .chip .chip-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.shell-sess-l2 .model-name {
+  overflow: visible;
 }
 .shell-sess-fig {
   flex: none;
   font-family: var(--font-mono);
   color: var(--ink-2);
 }
-/* The context window's bar, the cards' own, on its own line under the second: it starts where that line does. */
-.shell-sess-ctx {
-  margin: 2px 0 2px var(--s5);
-}
-.shell-sess-agents {
+/* The figures keep the line's right end whether or not a bar is before them. */
+.shell-sess-l3 > .shell-sess-fig:first-child {
   margin-left: auto;
+}
+/* The context window's bar, the cards' own, taking what the figures leave. */
+.shell-sess-ctx {
+  flex: 1;
+  min-width: 0;
 }
 .shell-sess svg.shell-sess-logo {
   width: 12px;

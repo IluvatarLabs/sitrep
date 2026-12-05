@@ -8,13 +8,13 @@
 // errors that recur in their place (Issues.tsx).
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { addDays } from "../../../../../server/src/fleet/days";
-import { isKnownProvider, type GroupKey } from "../../../../../server/src/fleet/protocol";
+import type { GroupKey } from "../../../../../server/src/fleet/protocol";
 import { Cost, ModelChip } from "../../components/Chips";
 import { IconChevron } from "../../components/Icons";
 import { PageNav } from "../../components/PageNav";
 import { SessionIdCopy, SHORT_ID } from "../../components/SessionId";
 import { fmtClock, fmtPct, fmtSpan, fmtUsd, fmtWhen, plural } from "../../format";
-import { familyName, ORCHESTRATOR_ROW } from "../../logic";
+import { familyName, modelIdName, ORCHESTRATOR_ROW } from "../../logic";
 import { providerInfo } from "../../provider";
 import { adminApi } from "../../respondApi";
 import { scopedMachines } from "../../shell/filter";
@@ -248,7 +248,9 @@ function SessionRow({ r, open, ticks, ranged, canDelete, onDeleted }: { r: Histo
           </span>
         </th>
         {/* A harness the console has no entry for keeps its chip with no model: the chip is where its name shows (Chips ModelChip). */}
-        <td>{r.model === null && r.modelFamily === "other" && isKnownProvider(r.provider) ? <Unknown reason="The model was not reported" /> : <ModelChip provider={r.provider} family={r.modelFamily} model={r.model} />}</td>
+        <td>
+          <ModelChip provider={r.provider} family={r.modelFamily} model={r.model} />
+        </td>
         <td className="sv-n hs-when">{ranged ? fmtWhen(r.endedAt) : fmtClock(r.endedAt).slice(0, 5)}</td>
         <td className="sv-n">{fmtSpan(r.durationSec)}</td>
         <td className="sv-n">
@@ -320,11 +322,13 @@ const TYPICAL = "The median of the group's sessions that have the figure";
 
 /**
  * A group as its row names it, from the server's key for it (history.ts keysOf), which is the row's title: a day and a week (its
- * Monday) as days read; a model by its name, which is its key; and a harness with its version as Compare names one (its key: the
- * harness's name, a space, the version or "—"; a harness's name has no space).
+ * Monday) as days read; a model by its name, which is its key as the contract names it, named once more for a Gemini id the
+ * contract leaves as it is (logic modelIdName); and a harness with its version as Compare names one (its key: the harness's
+ * name, a space, the version or "—"; a harness's name has no space).
  */
 function groupName(by: GroupKey, key: string): string {
   if (by === "day" || by === "week") return dayLabel(key);
+  if (by === "model") return modelIdName(key);
   const cut = key.indexOf(" ");
   return by === "engine" && cut > 0 ? `${providerInfo(key.slice(0, cut)).app}${key.slice(cut)}` : key;
 }

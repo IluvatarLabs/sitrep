@@ -6,16 +6,18 @@ import { readJson, writeJson } from "./storage";
 export type Panel = "rail" | "side";
 
 /**
- * Each panel's narrowest and widest, and its width until one is chosen. The sidebar's narrowest is what its tightest row needs to
- * show a cut name whole: a nested session with a compaction badge keeps the name's last eight characters and room for a letter
- * and "…" before them (measured in WebKit: 236 px).
+ * Each panel's narrowest and widest, and its width until one is chosen. At the sidebar's narrowest its tightest row, a nested
+ * session with a compaction badge, keeps 87 px for the start of its name before the "…" (measured in Chromium).
  */
 export const LIMITS: Readonly<Record<Panel, readonly [min: number, max: number]>> = { rail: [240, 440], side: [260, 700] };
 export const DEFAULT_WIDTH: Readonly<Record<Panel, number>> = { rail: 252, side: 300 };
 
 /**
  * The main column's least width, from its widest row: the List's fixed columns (fold, mark, model, context, cost, time, pin and
- * their gaps, 520 px), its 48 px of padding, and a 152 px floor for the name. The inspector still opens to its 700 px at 1920.
+ * their gaps, 592 px since the model's column holds every model whole), its 48 px of padding, and an 80 px floor for the name,
+ * reached only with both panes dragged wide. It stays 720 so the panes drag as far as before: a floor raised for the name would
+ * cap the sidebar at 1440 px at 348 px instead of 420, and the sidebar is where a long title is read. The inspector still opens
+ * to its 700 px at 1920.
  */
 const MIN_MAIN = 720;
 const STEP = { small: 16, large: 48 };

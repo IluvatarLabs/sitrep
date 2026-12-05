@@ -11,7 +11,7 @@ import { fmtAge } from "../../format";
 import { STATE_WORD, stateOf } from "../../states";
 import type { SessionView } from "../../types";
 import { Dots } from "../../ui/Dots";
-import { MidCut } from "../../ui/MidCut";
+import { Title } from "../../ui/Title";
 import { HarnessName } from "../../components/Chips";
 import { providerInfo } from "../../provider";
 import { Station } from "../../ui/Station";
@@ -37,7 +37,7 @@ function Tile({ item, wall }: { item: QueueItem; wall: Wall }) {
         <span className="wv-tile-1">
           <Station kind="needs-you" label />
           <span className="wv-name">
-            <MidCut text={s.name} />
+            <Title text={s.name} />
             <Logo />
             <HarnessName provider={s.provider} spoken />
           </span>
@@ -54,8 +54,8 @@ function Tile({ item, wall }: { item: QueueItem; wall: Wall }) {
 }
 
 /**
- * One line on the shared grid: a session, its name cut in the middle (ui/MidCut); or a problem in its loop's words, its name
- * ending in "…" as the desk's Problems row ends it ("session › agent" is prose at its end), its fact in the state's colour.
+ * One line on the shared grid: a session, its name ending in "…" where it does not fit (ui/Title); or a problem in its loop's
+ * words, its name ending in "…" as the desk's Problems row ends it ("session › agent" is prose at its end), its fact in the state's colour.
  */
 function Line(props: { wall: Wall; s: SessionView; href: string; mark: ReactNode; name: ReactNode; doing: ReactNode; tone?: string | null; state?: string; minor: boolean }) {
   const { wall, s } = props;
@@ -165,7 +165,7 @@ export function Sections({ wall }: { wall: Wall }) {
               {head(i + 1, `wv-${g.state}-h`, <Station kind={g.state} />, STATE_WORD[g.state], g.sessions.length)}
               <ol className="wv-list">
                 {g.sessions.slice(0, shown[i + 1]).map((s) => (
-                  <Line key={s.id} wall={wall} s={s} href={hashFor("session", s.id)} mark={<Station kind={stateOf(s)} label />} name={<MidCut text={s.name} />} doing={doingLine(s, now)} state={stateOf(s)} minor={lists[i + 1].minor} />
+                  <Line key={s.id} wall={wall} s={s} href={hashFor("session", s.id)} mark={<Station kind={stateOf(s)} label />} name={<Title text={s.name} />} doing={doingLine(s, now)} state={stateOf(s)} minor={lists[i + 1].minor} />
                 ))}
                 <More n={g.sessions.length - shown[i + 1]} />
               </ol>

@@ -30,18 +30,20 @@
 .hs-w-agents { width: 64px; }
 .hs-w-end { width: 112px; }
 /* The sessions' list (.hs-list) is fourteen columns, signed in, and has to fit a frame of 1,144 px (a 1728 px window with both
-   panes open) with 220 px left for Session: so its cells are 12 px apart, not 16, and its fixed columns have their own, narrower
+   panes open) with 200 px left for Session: so its cells are 12 px apart, not 16, and its fixed columns have their own, narrower
    widths. A heading that does not fit wraps (Auto-compacts), and in a range of days Ended says its day too, over its time
-   (.hs-w-day, .hs-when). The fixed columns come to 800 px (880 with Delete; 40 more in a range), and Session (the name over
+   (.hs-w-day, .hs-when). The fixed columns come to 824 px (904 with Delete; 40 more in a range), and Session (the name over
    its project) takes the rest: 200 px at the table's minimum, up to 420 px (380 in a range); past that End reason takes the
-   rest instead, so a wide pane leaves no dead gap after the names. */
-.hs-list { min-width: 1000px; }
-.hs-list.hs-can-delete, .hs-list.hs-range { min-width: 1080px; }
-.hs-list.hs-range.hs-can-delete { min-width: 1120px; }
+   rest instead, so a wide pane leaves no dead gap after the names. The model's 144 px holds the mark and "Gemini 4 Hydrogen" on
+   one line; a longer model wraps onto the row's second line, which the name's project line already makes, so it reads whole and
+   no row grows. */
+.hs-list { min-width: 1024px; }
+.hs-list.hs-can-delete, .hs-list.hs-range { min-width: 1104px; }
+.hs-list.hs-range.hs-can-delete { min-width: 1144px; }
 .hs-list :is(th, td) { padding-inline: calc(var(--s3) / 2); }
 .hs-list thead th, .hs-list .hs-when { white-space: normal; }
 .hs-w-tick { width: 28px; }
-.hs-list .hs-w-model { width: 120px; }
+.hs-list .hs-w-model { width: 144px; }
 .hs-w-ended, .hs-list .hs-w-agents { width: 52px; }
 .hs-w-day, .hs-list .hs-w-end { width: 92px; }
 .hs-list .hs-w-dur, .hs-w-cost, .hs-w-calls { width: 68px; }
@@ -49,12 +51,12 @@
 .hs-w-fb { width: 76px; }
 .hs-w-act { width: 80px; }
 /* Those columns and a 420 px Session. */
-@container hs (min-width: 1220px) {
+@container hs (min-width: 1244px) {
   .hs-list:not(.hs-can-delete) .hs-w-session { width: 420px; }
   .hs-list:not(.hs-can-delete) .hs-w-end { width: auto; }
   .hs-range:not(.hs-can-delete) .hs-w-session { width: 380px; }
 }
-@container hs (min-width: 1300px) {
+@container hs (min-width: 1324px) {
   .hs-can-delete .hs-w-session { width: 420px; }
   .hs-can-delete .hs-w-end { width: auto; }
   .hs-range.hs-can-delete .hs-w-session { width: 380px; }
@@ -64,6 +66,11 @@
 .hs-table .sv-n { text-align: right; }
 .hs-table tbody tr:hover > * { background: var(--band); }
 .hs-cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A model is never cut: a name too long for its column wraps beside the mark onto the row's second line (at its hyphens, else
+   anywhere), the mark staying on the first. */
+.hs-table .model { align-items: flex-start; white-space: normal; }
+.hs-table .model > svg.i { margin-top: 3px; }
+.hs-table .model-name { overflow: visible; overflow-wrap: anywhere; }
 /* Cut from the front, as .hs-proj is: right to left puts the ellipsis there, and the cell's bdi keeps its order. */
 .hs-front { direction: rtl; text-align: left; }
 /* A session's name reads as a link on hover only, so the column is not a wall of underlines. */

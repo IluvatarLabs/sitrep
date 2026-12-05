@@ -2,8 +2,8 @@
 // SITREP install: the server as a user service, and a machine's reporters. The service is a systemd --user unit
 // on Linux (with the linger hint) or a launchd agent on macOS, with a config file of KEY=VALUE lines, mode 0600, holding a
 // generated admin secret. The Claude and Codex reporters are installed as plugins: a plugin marketplace, then install;
-// codex-reporter and opencode-reporter run as user services; the Pi reporter is one file in Pi's extensions folder. With no
-// component named, it installs again the reporters installed on this machine (installedHere).
+// codex-reporter, opencode-reporter and antigravity-reporter run as user services; the Pi reporter is one file in Pi's
+// extensions folder. With no component named, it installs again the reporters installed on this machine (installedHere).
 //
 // Dry run by default: it prints every file it would write and every command it would run, and changes nothing until
 // --apply. The `claude` and `codex` plugin commands make their own entries (marketplace, enable, options), and our Codex
@@ -30,7 +30,8 @@ Dry run by default: prints every file it would write and every command it would 
 Add --apply to make the changes. Run it again after an upgrade; it is safe to repeat.
 
 Components (with none named, the reporters installed on this machine are installed again: the Claude plugin,
-codex-reporter, opencode-reporter and the Pi extension, each found as doctor finds it; never the server):
+codex-reporter, opencode-reporter, antigravity-reporter and the Pi extension, each found as doctor finds it; never the
+server):
   --server          The dashboard server as a user service (systemd --user on Linux, launchd on macOS) and its
                     config ~/.sitrep/server.env, with a new admin secret
   --claude          The Claude Code plugin sitrep-reporter, from this repository's plugin marketplace; and
@@ -43,6 +44,8 @@ codex-reporter, opencode-reporter and the Pi extension, each found as doctor fin
                     SITREP's agent tools, ~/.sitrep/codex-mcp-headers.sh
   --opencode        The opencode-reporter user service, which reports the sessions of OpenCode's background
                     service on this machine; it shares codex-reporter's config ~/.sitrep/codex-reporter.env
+  --antigravity     The antigravity-reporter user service, which reads the Antigravity CLI's store read-only (macOS
+                    with lsof, and Linux); it shares codex-reporter's config ~/.sitrep/codex-reporter.env
   --pi              The Pi extension: one file, sitrep-reporter.ts in Pi's extensions folder, that loads the
                     reporter from this clone in every Pi session; its config ~/.sitrep/pi-reporter.env
 
@@ -89,7 +92,7 @@ export const OTEL_HELPER = path.join(REPO_ROOT, 'scripts', 'claude-otel-headers.
 
 /**
  * The settings install writes into the config files: the server's names as server/src/index.ts reads them, the one
- * codex-reporter and opencode-reporter share, and the Pi reporter's. scripts/*.env.example and docs/OPERATIONS.md list
+ * codex-reporter, opencode-reporter and antigravity-reporter share, and the Pi reporter's. scripts/*.env.example and docs/OPERATIONS.md list
  * every setting of each.
  */
 const KEYS = {
@@ -153,35 +156,62 @@ export const OPENCODE_REPORTER: Service = {
 };
 
 /**
- * SITREP's Antigravity reporter is withdrawn while it is rebuilt: install sets none up, and says so (ANTIGRAVITY_WITHDRAWN).
- * What an earlier install made of one, uninstall removes: its user service, under the one name every earlier install gave it;
- * the `sitrep-antigravity` plugin and the spool its hooks wrote; and, with --purge, its config, which holds the admin secret,
- * its saved state and its log.
+ * One process per machine, as opencode-reporter is, reading the same config. It reads the Antigravity CLI's own store
+ * read-only and installs nothing into Antigravity; which conversations a running `agy` holds open it reads with `lsof` on macOS
+ * and from `/proc` on Linux, and when each `agy` started with `ps`.
  */
-export const ANTIGRAVITY_ENV = path.join(DATA_HOME, 'antigravity-reporter.env');
 export const ANTIGRAVITY_REPORTER: Service = {
   title: 'SITREP antigravity-reporter',
   unit: 'sitrep-antigravity-reporter.service',
   label: 'dev.sitrep.antigravity-reporter',
   entry: path.join(REPO_ROOT, 'antigravity-reporter', 'dist', 'antigravity-reporter', 'src', 'main.js'),
-  envFile: ANTIGRAVITY_ENV,
+  envFile: REPORTER_ENV,
   log: path.join(DATA_HOME, 'antigravity-reporter.log'),
   minNode: '22.15',
 };
 export const ANTIGRAVITY_STATE = path.join(DATA_HOME, 'antigravity-reporter-state.json');
+/**
+ * The programs antigravity-reporter runs, with what it reads with each, which the service finds on the installer's PATH
+ * (systemdUnit, launchdPlist): `lsof` on macOS only, as on Linux it reads the conversations an `agy` holds open from `/proc`.
+ */
+export const ANTIGRAVITY_NEEDS: Record<string, string> = {
+  ...(process.platform === 'darwin' ? { lsof: 'which conversations a running agy holds open' } : {}),
+  ps: 'when each agy started and how it was run',
+};
+/** The lowest `agy` the reporter was run against. */
+export const AGY_FLOOR = '1.5.24';
+/** What install says of it: what it reads, and what was seen through it. */
+export const ANTIGRAVITY_NOTE = `antigravity-reporter reads the Antigravity CLI's own store (~/.gemini/antigravity-cli) read-only and installs nothing into Antigravity; it shows sessions and never answers them. Seen, on macOS and Linux with agy ${AGY_FLOOR}: agy in a terminal, agy -p, and agy acp as an app starts it. Not seen: the Antigravity app and IDE, which keep their sessions elsewhere. A terminal agy that moves to another conversation, with /new or /resume, keeps the one it left open until it exits, so that session reads Idle until then.`;
+/**
+ * What a 0.5.3 Antigravity reporter left that this one does not read: the spool of the hooks it ran, which kept text, and the
+ * public release's own config, which holds the server's URL and admin secret (its names below).
+ */
 export const ANTIGRAVITY_SPOOL = path.join(DATA_HOME, 'antigravity-hooks.jsonl');
-export const ANTIGRAVITY_PLUGIN_NAME = 'sitrep-antigravity';
-export const ANTIGRAVITY_PLUGIN_DIR = path.join(HOME, '.gemini', 'config', 'plugins', ANTIGRAVITY_PLUGIN_NAME);
-/** The command that removes all of it, the config with the admin secret included. */
-export const ANTIGRAVITY_REMOVE = 'npx tsx scripts/uninstall.ts --antigravity --purge --apply';
-export const ANTIGRAVITY_WITHDRAWN = `SITREP's Antigravity reporter is withdrawn while it is rebuilt, so nothing is installed for Antigravity. To remove one installed before, run in this clone: ${ANTIGRAVITY_REMOVE}`;
+export const ANTIGRAVITY_ENV = path.join(DATA_HOME, 'antigravity-reporter.env');
+export const ANTIGRAVITY_LEFT_FILES = [ANTIGRAVITY_SPOOL, `${ANTIGRAVITY_SPOOL}.1`, ANTIGRAVITY_ENV];
+const LEGACY_KEYS = { url: 'ANTIGRAVITY_REPORTER_SERVER_URL', token: 'ANTIGRAVITY_REPORTER_TOKEN' } as const;
 
-/** The version `agy --version` prints; null when `agy` is not on the PATH, '' when it printed no version. */
+/**
+ * The version `agy --version` prints; null when `agy` is not on the PATH, '' when it printed no version. It prints the version
+ * and exits, checking for no update and writing nothing in the home, with or without AGY_CLI_DISABLE_AUTO_UPDATE.
+ */
 export function agyVersion(): string | null {
   const r = spawnSync('agy', ['--version'], { encoding: 'utf8', timeout: 30_000 });
   if (r.error) return null;
   return /\d+\.\d+\.\d+\S*/.exec(r.stdout ?? '')?.[0] ?? '';
 }
+
+/** Whether `cmd` is an executable file in a folder of this PATH, which a service install gives the service as its own (systemdUnit, launchdPlist). */
+export const onPath = (cmd: string): boolean =>
+  (process.env.PATH ?? '').split(path.delimiter).some((dir) => {
+    if (!dir) return false;
+    try {
+      fs.accessSync(path.join(dir, cmd), fs.constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  });
 
 /**
  * Codex's http_headers_helper for SITREP's agent tools: a copy of scripts/codex-mcp-headers.sh beside the config it reads, so
@@ -382,6 +412,23 @@ function enableService(svc: Service): Action[] {
   ];
 }
 
+/**
+ * The config file a service as installed starts with, its unit's `--env-file=` (as systemdUnit and launchdPlist write it), or
+ * null when there is no unit or it names none.
+ */
+export function serviceConfig(svc: Service): string | null {
+  let text: string;
+  try {
+    text = fs.readFileSync(serviceFile(svc), 'utf8');
+  } catch {
+    return null;
+  }
+  const plist = /<string>--env-file=([^<]*)<\/string>/.exec(text);
+  if (plist) return plist[1]!.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  const unit = /"--env-file=((?:[^"\\]|\\.)*)"|--env-file=(\S+)/.exec(text);
+  return unit ? (unit[1]?.replace(/\\(.)/g, '$1') ?? unit[2]!).replace(/\$\$/g, '$').replace(/%%/g, '%') : null;
+}
+
 /** Stop the service and remove its unit. Nothing to do when no unit file is there. */
 export function disableService(svc: Service): Action[] {
   const file = serviceFile(svc);
@@ -444,7 +491,6 @@ interface InstallOptions {
   claude: boolean;
   codex: boolean;
   opencode: boolean;
-  /** Asked for beside other components, or found installed here (installedHere): install sets nothing up and says it is withdrawn (ANTIGRAVITY_WITHDRAWN). */
   antigravity: boolean;
   pi: boolean;
   url: string | null;
@@ -496,8 +542,8 @@ export type Reporters = Pick<InstallOptions, 'claude' | 'codex' | 'opencode' | '
  * The reporters installed on this machine, for install and uninstall run with no component named, which act on them (a package
  * manager's "upgrade what is installed"; Machines' Update, Uninstall and "Install again" run them so, in the machine's clone).
  * Each is found as install and doctor find it: the Claude plugin in Claude Code's own list, codex-reporter and opencode-reporter
- * by their service files, the Pi extension by its marker. The server is never picked this way. An Antigravity reporter an earlier
- * install left is found by its service file too: uninstall removes it, and install says it is withdrawn.
+ * by their service files, the Pi extension by its marker. The server is never picked this way. antigravity-reporter is found by
+ * its service file too, under the name every earlier install gave it.
  */
 export function installedHere(): Reporters {
   const pi = piExtensionText();
@@ -657,7 +703,7 @@ function installPlan(o: InstallOptions): Step[] {
     const before = localServerUrl({ ...o, server: false, bind: null, port: null });
     if (before !== null && before !== localServer) {
       const left = [
-        ...(!o.codex && !o.opencode && fs.existsSync(REPORTER_ENV) ? [tilde(REPORTER_ENV)] : []),
+        ...(!o.codex && !o.opencode && !o.antigravity && fs.existsSync(REPORTER_ENV) ? [tilde(REPORTER_ENV)] : []),
         ...(!o.claude && claudeHasPlugin(claudeMarket().plugin) ? ['the Claude plugin'] : []),
         ...(!o.pi && fs.existsSync(PI_ENV) ? [tilde(PI_ENV)] : []),
       ];
@@ -668,17 +714,77 @@ function installPlan(o: InstallOptions): Step[] {
   }
 
   const secret = reporterSecret(o, newServerSecret);
-  const reporterNotes: Action[] = secret ? [] : [{ kind: 'note', text: 'No admin secret given (--token-stdin) and none in this machine\'s server config: a reporter set up before keeps the secret it has, and a new one sends none, which a server with a secret refuses (HTTP 401).' }];
-  if (chosenUrl === null) reporterNotes.push({ kind: 'note', text: `No --url given and no server config on this machine: a reporter set up for the first time sends to ${url} (also the Claude plugin's default), and one set up before keeps its URL. Pass --url when the server runs on another machine.` });
+  const noSecret: Action = { kind: 'note', text: 'No admin secret given (--token-stdin) and none in this machine\'s server config: a reporter set up before keeps the secret it has, and a new one sends none, which a server with a secret refuses (HTTP 401).' };
+  const noUrl: Action = { kind: 'note', text: `No --url given and no server config on this machine: a reporter set up for the first time sends to ${url} (also the Claude plugin's default), and one set up before keeps its URL. Pass --url when the server runs on another machine.` };
+  const reporterNotes: Action[] = [...(secret ? [] : [noSecret]), ...(chosenUrl === null ? [noUrl] : [])];
 
-  // codex-reporter and opencode-reporter read one config, written once: by the Codex step when it is in this run.
+  // codex-reporter, opencode-reporter and antigravity-reporter read one config, written once: by the first of their steps in
+  // this run that is not blocked (a blocked step is left out, so the next one writes it).
   const reporterValues: Record<string, string> = {};
   if (chosenUrl !== null || !fs.existsSync(REPORTER_ENV)) reporterValues[KEYS.reporterUrl] = url;
   if (secret) reporterValues[KEYS.reporterToken] = secret;
+  // Public 0.5.3's Antigravity reporter kept its server and secret in its own config: where this run gives neither and the shared
+  // config lacks one, its value carries over, so the reporter that replaces it reports to the same server with the same secret.
+  // One that differs from the value kept is named (never the secret itself).
+  const legacy = o.antigravity && fs.existsSync(ANTIGRAVITY_ENV) ? fs.readFileSync(ANTIGRAVITY_ENV, 'utf8') : null;
+  const legacyNotes: Action[] = [];
+  let sharedNotes = reporterNotes;
+  if (legacy !== null) {
+    const shared = fs.existsSync(REPORTER_ENV) ? fs.readFileSync(REPORTER_ENV, 'utf8') : '';
+    const oldUrl = envValue(legacy, LEGACY_KEYS.url);
+    const oldToken = envValue(legacy, LEGACY_KEYS.token);
+    const keptUrl = chosenUrl ?? envValue(shared, KEYS.reporterUrl);
+    const keptToken = secret || envValue(shared, KEYS.reporterToken);
+    if (oldUrl && !keptUrl) reporterValues[KEYS.reporterUrl] = oldUrl;
+    else if (oldUrl && keptUrl !== oldUrl) legacyNotes.push({ kind: 'note', text: `${tilde(ANTIGRAVITY_ENV)} sent to ${oldUrl}; the reporter sends to ${String(keptUrl)}, ${chosenUrl !== null ? "this run's URL" : `the URL in ${tilde(REPORTER_ENV)}`}.` });
+    if (oldToken && !keptToken) reporterValues[KEYS.reporterToken] = oldToken;
+    else if (oldToken && keptToken !== oldToken) legacyNotes.push({ kind: 'note', text: `The admin secret in ${tilde(ANTIGRAVITY_ENV)} differs from ${secret ? "this run's" : `the one in ${tilde(REPORTER_ENV)}`}, which is kept.` });
+    // The shared config's readers then send where the old config said, with its secret: the notes that say otherwise go.
+    sharedNotes = reporterNotes.filter((n) => !(n === noUrl && oldUrl && !keptUrl) && !(n === noSecret && oldToken && !keptToken));
+  }
   const reporterEnv = envFile(REPORTER_ENV, 'codex-reporter.env.example', reporterValues, KEYS.reporterToken);
-  /** The other of the two, installed and left out of this run, takes a changed config only when it next starts. */
-  const sharedWith = (name: string, svc: Service, flag: string): Action[] =>
-    reporterEnv.kind === 'write' && fs.existsSync(serviceFile(svc)) ? [{ kind: 'note', text: `${name} on this machine reads ${tilde(REPORTER_ENV)} too, and takes this change when it next starts; add ${flag} to restart it now.` }] : [];
+  /** Each of the others, installed and left out of this run, takes a changed config only when it next starts. */
+  const sharedOthers = (): Action[] =>
+    reporterEnv.kind !== 'write'
+      ? []
+      : ([
+          [o.codex, 'codex-reporter', CODEX_REPORTER, '--codex'],
+          [o.opencode, 'opencode-reporter', OPENCODE_REPORTER, '--opencode'],
+          [o.antigravity, 'antigravity-reporter', ANTIGRAVITY_REPORTER, '--antigravity'],
+        ] as const).flatMap(([inRun, name, svc, flag]): Action[] =>
+          !inRun && fs.existsSync(serviceFile(svc)) ? [{ kind: 'note', text: `${name} on this machine reads ${tilde(REPORTER_ENV)} too, and takes this change when it next starts; add ${flag} to restart it now.` }] : [],
+        );
+  let wroteSharedEnv = false;
+  const takeSharedEnv = (blocked: boolean): Action[] => {
+    if (wroteSharedEnv) return [];
+    if (!blocked) wroteSharedEnv = true;
+    return [{ kind: 'mkdir', path: DATA_HOME, mode: 0o700 }, reporterEnv, ...sharedOthers()];
+  };
+
+  // The Antigravity step's blockers and notes, known before what 0.5.3 left is removed.
+  const agyBlockers = o.antigravity ? serviceBlockers(ANTIGRAVITY_REPORTER, 'npm run build -w antigravity-reporter') : [];
+  const agyNotes: Action[] = [];
+  if (o.antigravity) {
+    const version = agyVersion();
+    if (version === null) agyBlockers.push('no agy on this PATH: install the Antigravity CLI, then run this again');
+    else if (!version) agyNotes.push({ kind: 'note', text: `\`agy --version\` printed no version, so whether this Antigravity CLI is ${AGY_FLOOR} or later, the lowest the reporter was run against, is not known.` });
+    else if (!nodeAtLeast(AGY_FLOOR, version)) agyBlockers.push(`agy ${version} is older than ${AGY_FLOOR}, the lowest the reporter was run against: run \`agy update\`, then run this again`);
+    for (const [cmd, what] of Object.entries(ANTIGRAVITY_NEEDS)) if (!onPath(cmd)) agyBlockers.push(`no ${cmd} on this PATH: the reporter reads with it ${what}; put ${cmd} on the PATH, then run this again`);
+  }
+  // What a 0.5.3 Antigravity reporter left goes in a step that never blocks, the shared config written first when its values
+  // carry over, so the admin secret is never left behind in a file nothing reads. 0.5.3's service starts with that config: when
+  // the Antigravity step is blocked, so will not rewrite it, the service is stopped and removed before its config goes, as it
+  // would otherwise fail at every start.
+  const left = o.antigravity ? ANTIGRAVITY_LEFT_FILES.filter((f) => fs.existsSync(f)) : [];
+  const oldService = agyBlockers.length > 0 && serviceConfig(ANTIGRAVITY_REPORTER) === ANTIGRAVITY_ENV;
+  // With the old service gone, a run with no component named no longer finds this reporter: each blocker names the command.
+  if (oldService) for (const [i, b] of agyBlockers.entries()) agyBlockers[i] = `${b.replace(/(, then run this again| first)$/, '')}, then run \`npx tsx scripts/install.ts --antigravity --apply\``;
+  if (left.length || oldService)
+    steps.push({
+      title: 'Antigravity 0.5.3',
+      blockers: [],
+      actions: [...(oldService ? disableService(ANTIGRAVITY_REPORTER) : []), ...(legacy !== null ? takeSharedEnv(false) : []), ...legacyNotes, ...left.map((f): Action => ({ kind: 'remove', path: f }))],
+    });
 
   if (o.codex) {
     const market = codexMarket();
@@ -692,14 +798,12 @@ function installPlan(o: InstallOptions): Step[] {
         // Codex reads this repository's .agents/plugins/marketplace.json and copies the plugin into its own cache.
         { kind: 'run', argv: ['codex', 'plugin', 'marketplace', 'add', REPO_ROOT] },
         { kind: 'run', argv: ['codex', 'plugin', 'add', market.plugin] },
-        { kind: 'mkdir', path: DATA_HOME, mode: 0o700 },
-        reporterEnv,
-        ...(o.opencode ? [] : sharedWith('opencode-reporter', OPENCODE_REPORTER, '--opencode')),
+        ...takeSharedEnv(blockers.length > 0),
         // Codex runs an MCP server's http_headers_helper with `sh -c` (codex-rs/http-headers-helper/src/lib.rs:43-60), so the
         // helper is a shell script, mode 0700 beside the 0600 config it reads; nothing is written into Codex's configuration.
         ownFile(CODEX_MCP_HELPER, fs.readFileSync(path.join(REPO_ROOT, 'scripts', 'codex-mcp-headers.sh'), 'utf8'), 0o700, "(scripts/codex-mcp-headers.sh: Codex's headers helper for SITREP's agent tools; it prints the admin secret in codex-reporter.env as X-Sitrep-Token)"),
         ...enableService(CODEX_REPORTER),
-        ...reporterNotes,
+        ...sharedNotes,
         // Codex ties hook trust to the plugin's contents, so every `codex plugin add` above needs it again.
         { kind: 'trust-codex-hooks', plugin: market.plugin },
       ],
@@ -707,14 +811,18 @@ function installPlan(o: InstallOptions): Step[] {
   }
 
   if (o.opencode) {
-    const actions: Action[] = o.codex ? [] : [{ kind: 'mkdir', path: DATA_HOME, mode: 0o700 }, reporterEnv, ...sharedWith('codex-reporter', CODEX_REPORTER, '--codex')];
+    const blockers = serviceBlockers(OPENCODE_REPORTER, 'npm run build -w opencode-reporter');
+    const actions: Action[] = takeSharedEnv(blockers.length > 0);
     actions.push(
       ...enableService(OPENCODE_REPORTER),
-      ...reporterNotes,
+      ...sharedNotes,
       { kind: 'note', text: "opencode-reporter reports the sessions that run in OpenCode's background service on this machine (the opencode terminal, the desktop app, and opencode run while the service is up), and never starts it. Not seen: --standalone, a disabled service, opencode acp, a plain opencode serve, --server <url>, OpenCode 1." },
     );
-    steps.push({ title: 'OpenCode', blockers: serviceBlockers(OPENCODE_REPORTER, 'npm run build -w opencode-reporter'), actions });
+    steps.push({ title: 'OpenCode', blockers, actions });
   }
+
+  if (o.antigravity)
+    steps.push({ title: 'Antigravity', blockers: agyBlockers, actions: [...agyNotes, ...takeSharedEnv(agyBlockers.length > 0), ...enableService(ANTIGRAVITY_REPORTER), ...sharedNotes, { kind: 'note', text: ANTIGRAVITY_NOTE }] });
 
   if (o.claude) {
     const market = claudeMarket();
@@ -759,10 +867,6 @@ function installPlan(o: InstallOptions): Step[] {
     actions.push({ kind: 'note', text: 'Claude Code sessions started from now on report and send their usage. A running session does both once restarted (resumed): Claude Code reads its telemetry settings at start, and `claude plugin update` asks for a restart.' });
     steps.push({ title: 'Claude Code', blockers, actions });
   }
-
-  // Asked for beside other components, or installed here before, and withdrawn: nothing is set up, and that is said, with how
-  // to remove one installed before.
-  if (o.antigravity) steps.push({ title: 'Antigravity', blockers: [], actions: [{ kind: 'note', text: ANTIGRAVITY_WITHDRAWN }] });
 
   if (o.pi) {
     const blockers: string[] = [];
@@ -1145,7 +1249,7 @@ export const reporterNames = (r: Reporters): string =>
   [r.codex && 'Codex', r.opencode && 'OpenCode', r.antigravity && 'Antigravity', r.claude && 'Claude Code', r.pi && 'Pi'].filter(Boolean).join(', ');
 
 /** The command line, read by Node's own parser, which refuses an unknown option, a missing value and a stray argument. */
-function readArgs(argv: string[]): (InstallOptions & { apply: boolean; tokenStdin: boolean; found: boolean }) | 'help' | 'withdrawn' {
+function readArgs(argv: string[]): (InstallOptions & { apply: boolean; tokenStdin: boolean; found: boolean }) | 'help' {
   const { values: v } = parseArgs({
     args: argv,
     options: {
@@ -1154,7 +1258,6 @@ function readArgs(argv: string[]): (InstallOptions & { apply: boolean; tokenStdi
       claude: { type: 'boolean' },
       codex: { type: 'boolean' },
       opencode: { type: 'boolean' },
-      // Read so that asking for it is answered with why nothing is installed for it, not as an unknown option.
       antigravity: { type: 'boolean' },
       pi: { type: 'boolean' },
       url: { type: 'string' },
@@ -1165,9 +1268,6 @@ function readArgs(argv: string[]): (InstallOptions & { apply: boolean; tokenStdi
     },
   });
   if (v.help) return 'help';
-  // Withdrawn: asked for alone, nothing at all is done; asked for with other components (as a 0.5.3 install's own line has
-  // it), they go ahead, and the plan's Antigravity step says it is withdrawn.
-  if (v.antigravity && !(v.server || v.claude || v.codex || v.opencode || v.pi)) return 'withdrawn';
   const url = v.url === undefined ? null : v.url.replace(/\/+$/, '');
   if (url !== null && !/^https?:\/\/[^\s/]+$/.test(url)) throw new Error(`--url must be http:// or https:// and a host, such as http://192.0.2.10:7487, not "${url}"`);
   const port = v.port === undefined ? null : Number(v.port);
@@ -1178,7 +1278,7 @@ function readArgs(argv: string[]): (InstallOptions & { apply: boolean; tokenStdi
   const found = !server && !Object.values(reporters).some(Boolean);
   if (found) {
     reporters = installedHere();
-    if (!Object.values(reporters).some(Boolean)) throw new Error('name what to install: --server, --claude, --codex, --opencode and/or --pi (no reporter is installed on this machine to install again)');
+    if (!Object.values(reporters).some(Boolean)) throw new Error('name what to install: --server, --claude, --codex, --opencode, --antigravity and/or --pi (no reporter is installed on this machine to install again)');
   }
   return { server, ...reporters, url, bind: v.bind ?? null, port, secret: null, apply: Boolean(v.apply), tokenStdin: Boolean(v['token-stdin']), found };
 }
@@ -1194,10 +1294,6 @@ async function main(): Promise<number> {
   if (o === 'help') {
     console.log(HELP.replace('<repo>', REPO_ROOT));
     return 0;
-  }
-  if (o === 'withdrawn') {
-    console.error(`install: --antigravity: ${ANTIGRAVITY_WITHDRAWN}`);
-    return 2;
   }
   if (o.tokenStdin) {
     const secret = fs.readFileSync(0, 'utf8').trim();

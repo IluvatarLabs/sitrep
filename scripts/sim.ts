@@ -30,6 +30,7 @@ import {
   type Plan,
   type PlanStep,
   type Provider,
+  type ProviderName,
   type RateLimit,
   type Report,
   type RowText,
@@ -57,6 +58,10 @@ Options:
                         tools failing in a row (errored), more blowouts, and plan windows filling faster
   --agents N            Ad-hoc agents every session starts with, beyond its plan, to load the UI. Default 0
   --nested              Keep one Claude session whose agents launch agents, four levels deep
+  --every-harness       Run sessions of every harness SITREP shows instead (Claude Code, Codex, Antigravity, Hermes,
+                        OpenCode, Pi, GitHub Copilot, Goose and Qwen Code), with long titles, Gemini, GPT and Claude
+                        models, every effort and surface; those that start the run hold their state (needs you, idle,
+                        failed, stuck) while the rest work. --codex is ignored
   --reporter-version V  The reporter version the reports claim. Default ${release.version}, this release's version, which fits a
                         server of the same release, so it shows no update warning
   --print               Send nothing: write each report, and each Claude telemetry export with the machine it comes
@@ -82,7 +87,8 @@ send made-up text with it, as a machine at full capture does; the others send no
 call three times in a row, and failed calls share three errors, so issues recur across sessions.
 
 On exit (duration reached, Ctrl-C or SIGTERM) every session it started is reported once more with status "done", so
-nothing is left running on the wall. Its reports say hostSurface "simulator".`;
+nothing is left running on the wall. Its reports say hostSurface "simulator", except --every-harness's, which say
+where each runs. Sessions of a harness other than Claude Code send their usage in their reports, as codex-reporter does.`;
 
 // ---- Seeded randomness (mulberry32) -----------------------------------------------------------------
 
@@ -132,9 +138,17 @@ const MODELS = {
   sonnet: { id: 'claude-sonnet-5-5', label: 'Sonnet', window: 1_000_000 },
   // A 200K window, so haiku agents blow out often enough to see.
   haiku: { id: 'claude-haiku-4-5', label: 'Haiku', window: 200_000 },
-  fable: { id: 'claude-fable-5-1', label: 'Fable', window: 1_000_000 },
+  fable: { id: 'claude-fable-5-2', label: 'Fable', window: 1_000_000 },
   sol: { id: 'gpt-6-sol', label: 'gpt-6-sol', window: 272_000 },
   luna: { id: 'gpt-6-luna', label: 'gpt-6-luna', window: 272_000 },
+  // --every-harness: the ids Antigravity, GitHub Copilot, Goose, Hermes and Qwen Code sessions report. The tiered Hydrogen
+  // and the last two are in no price table, so their sessions' costs read partial or unknown.
+  sol56: { id: 'gpt-5.6-sol', label: 'gpt-5.6-sol', window: 400_000 },
+  neon: { id: 'gemini-4-neon', label: 'gemini-4-neon', window: 1_000_000 },
+  hydrogen: { id: 'gemini-4-hydrogen', label: 'gemini-4-hydrogen', window: 1_000_000 },
+  tiered: { id: 'gemini-4-hydrogen-tiered', label: 'gemini-4-hydrogen-tiered', window: 1_000_000 },
+  glm: { id: 'glm-5.3', label: 'glm-5.3', window: 200_000 },
+  qwen: { id: 'qwen3-coder-plus', label: 'qwen3-coder-plus', window: 1_000_000 },
 } satisfies Record<string, ModelSpec>;
 
 type ModelKey = keyof typeof MODELS;
@@ -172,7 +186,14 @@ interface GitFacts {
 }
 
 interface Template {
+  /** The shape its reports take: Claude Code's (usage as telemetry), or Codex's (usage in the report), which every other harness takes. */
   provider: Provider;
+  /** The harness its reports name, when it is not `provider` (--every-harness). */
+  harness?: ProviderName;
+  /** Where it runs (the reporter's hostSurface), when not "simulator"; null for a traced app, which names none. */
+  surface?: string | null;
+  /** The state a session that starts the run holds until it ends (--every-harness), so every state is on the board. */
+  holds?: 'permission' | 'idle' | 'failed' | 'stuck';
   name: string;
   project: string;
   git: GitFacts;
@@ -258,8 +279,38 @@ const NESTED: Template = { provider: 'claude', name: 'adapter-rewrite', project:
   sub('Check refund edge cases', 'general-purpose', 'sonnet', 'medium', [], 5),
   sub('Write the adapter tests', 'general-purpose', 'sonnet', 'medium')] };
 
+/**
+ * --every-harness: one session of each kind the board shows, named as people and harnesses name sessions (40 to 70 characters,
+ * two pairs that differ only at their end), on every harness, surface and effort, the first ones holding a state.
+ */
+const EVERY_TEMPLATES: Template[] = [
+  { provider: 'claude', surface: 'terminal', name: 'Migrate invoice rendering to the v2 schema and backfill totals', project: 'billing-service', git: { branch: 'refactor/invoice-v2', ahead: 7, behind: 0, dirty: 3 }, worktree: true, model: 'opus', effort: 'xhigh', plan: 'Migrate invoices to the v2 schema', done: 3, ageSec: 2600, steps: CLAUDE_TEMPLATES[0].steps },
+  { provider: 'claude', surface: 'poly', holds: 'permission', name: 'Stabilize the checkout end-to-end suite on the CI runners', project: 'web-platform', git: { branch: 'fix/flaky-e2e', ahead: 1, behind: 3, dirty: 1 }, worktree: true, model: 'fable', effort: 'max', plan: 'Stabilize the e2e suite', done: 2, ageSec: 1400, waitNote: 'Bash(npm run e2e -- --retries=0)', steps: CLAUDE_TEMPLATES[1].steps },
+  { provider: 'codex', harness: 'antigravity', surface: 'acp', name: 'Audit the release pipeline for flaky artifact signing steps', project: 'release-tools', git: { branch: 'audit/signing', ahead: 2, behind: 0, dirty: 4 }, worktree: false, model: 'hydrogen', effort: 'xhigh', plan: 'plan', done: 1, ageSec: 3000, steps: [
+    sub('Map every signing step in the pipeline', 'explorer', 'tiered', 'high'), sub('Reproduce the flaky notarization', 'worker', 'tiered', 'high'), sub('Pin the signing tool versions', 'worker', 'hydrogen', 'xhigh'), sub('Write the audit summary', 'worker', 'tiered', 'medium')] },
+  { provider: 'codex', harness: 'antigravity', surface: 'terminal', holds: 'idle', name: 'Refactor the notification service onto the shared event bus', project: 'notify-service', git: { branch: 'refactor/event-bus', ahead: 5, behind: 1, dirty: 6 }, worktree: false, model: 'neon', effort: 'high', plan: null, ageSec: 900, steps: [] },
+  { provider: 'codex', surface: 'codex-tui', name: 'Add exponential backoff to settlement retries across services', project: 'payments-api', git: { branch: 'feat/settlement-retries', ahead: 2, behind: 0, dirty: 2 }, worktree: false, model: 'sol56', effort: 'high', plan: 'plan', done: 1, ageSec: 1800, waitNote: 'Shell(pnpm test --filter settlement)', steps: CODEX_TEMPLATES[0].steps },
+  { provider: 'codex', surface: 'Codex Desktop', holds: 'failed', name: 'Bound the in-flight batch size in the event stream consumer', project: 'event-pipeline', git: { branch: 'fix/backpressure', ahead: 1, behind: 2, dirty: 3 }, worktree: false, model: 'sol56', effort: 'xhigh', plan: null, ageSec: 2100, steps: [] },
+  { provider: 'codex', harness: 'hermes', surface: 'terminal', holds: 'stuck', name: 'Weekly digest of incident reports and on-call handoff notes', project: 'ops-digest', git: { branch: 'main', ahead: 0, behind: 0, dirty: 1 }, worktree: false, model: 'glm', effort: 'medium', plan: null, ageSec: 1200, steps: [] },
+  { provider: 'codex', harness: 'opencode', surface: 'terminal', holds: 'permission', name: 'Write integration tests for the OIDC callback handler, part A', project: 'auth-gateway', git: { branch: 'feat/oidc-login', ahead: 0, behind: 0, dirty: 2 }, worktree: true, model: 'sonnet', effort: 'high', plan: null, ageSec: 700, waitNote: 'bash(go test ./oidc/...)', steps: [] },
+  { provider: 'codex', harness: 'opencode', surface: 'terminal', name: 'Write integration tests for the OIDC callback handler, part B', project: 'auth-gateway', git: { branch: 'feat/oidc-login', ahead: 0, behind: 0, dirty: 2 }, worktree: true, model: 'sonnet', effort: 'medium', plan: null, ageSec: 650, steps: [
+    sub('Stub the identity provider', 'general', 'haiku', 'low')] },
+  { provider: 'codex', harness: 'pi', surface: 'terminal', name: 'Clean up stale feature flags in the mobile app settings screen', project: 'mobile-app', git: { branch: 'chore/flags', ahead: 3, behind: 0, dirty: 9 }, worktree: false, model: 'sol56', effort: 'low', plan: null, ageSec: 400, steps: [] },
+  { provider: 'codex', harness: 'antigravity', surface: 'acp', name: 'Port the billing dashboard charts to the new chart library', project: 'billing-web', git: { branch: 'feat/charts', ahead: 4, behind: 0, dirty: 5 }, worktree: false, model: 'opus', effort: 'high', plan: 'plan', ageSec: 1500, steps: [
+    sub('List every chart and its data source', 'explorer', 'tiered', 'low'), sub('Port the revenue charts', 'worker', 'tiered', 'medium'), sub('Port the usage charts', 'worker', 'tiered', 'medium')] },
+  { provider: 'codex', harness: 'github-copilot', surface: null, name: 'Explain the retry policy in the settlement worker to a new hire', project: 'payments-api', git: { branch: 'main', ahead: 0, behind: 0, dirty: 0 }, worktree: false, model: 'sol56', effort: 'medium', plan: null, ageSec: 300, steps: [] },
+  { provider: 'codex', harness: 'goose', surface: null, name: 'Draft the release notes for version 4.2 of the command-line tools', project: 'devtools-cli', git: { branch: 'release/4.2', ahead: 1, behind: 0, dirty: 2 }, worktree: false, model: 'neon', effort: 'low', plan: null, ageSec: 500, steps: [] },
+  { provider: 'codex', harness: 'qwen-code', surface: null, name: 'Translate the onboarding guide into Japanese and Brazilian Portuguese', project: 'handbook', git: { branch: 'docs/i18n', ahead: 2, behind: 0, dirty: 14 }, worktree: false, model: 'qwen', effort: 'max', plan: null, ageSec: 800, steps: [] },
+  { provider: 'claude', surface: 'headless', name: 'Nightly dependency audit for the payments monorepo, part 1', project: 'payments', git: { branch: 'main', ahead: 0, behind: 0, dirty: 0 }, worktree: false, model: 'sonnet', effort: 'medium', plan: null, ageSec: 240, steps: [
+    sub('Check the lockfile for advisories', 'general-purpose', 'haiku', 'low')] },
+  { provider: 'codex', harness: 'antigravity', surface: 'headless', name: 'Nightly dependency audit for the payments monorepo, part 2', project: 'payments', git: { branch: 'main', ahead: 0, behind: 0, dirty: 0 }, worktree: false, model: 'tiered', effort: 'medium', plan: null, ageSec: 200, steps: [] },
+];
+
 /** Every project, in a fixed order: a project's sessions always run on the same machine. */
-const PROJECTS = [...new Set([...CLAUDE_TEMPLATES, ...CODEX_TEMPLATES, NESTED].map((t) => t.project))];
+const PROJECTS = [...new Set([...CLAUDE_TEMPLATES, ...CODEX_TEMPLATES, NESTED, ...EVERY_TEMPLATES].map((t) => t.project))];
+
+/** The harness a template's reports name. */
+const harnessOf = (tpl: Template): ProviderName => tpl.harness ?? tpl.provider;
 
 /**
  * How an agent can fail, in the report's own Failure fields. finish() adds when it happened and the retry, and keeps the
@@ -479,6 +530,8 @@ interface SimOptions {
   /** Agents outside the plan that every session starts with (--agents), to put load on the UI. */
   extraAgents: number;
   nested: boolean;
+  /** Sessions of every harness, from EVERY_TEMPLATES, instead of Claude's and Codex's. */
+  everyHarness: boolean;
   reporterVersion: string;
   now: () => number;
   home: string;
@@ -628,6 +681,7 @@ class Simulator {
   private codexStarted = 0;
   private claudeIdx = 0;
   private codexIdx = 0;
+  private everyIdx = 0;
   private agentSeq = 1;
   private readonly nameUse: Record<string, number> = {};
   /** Per checkout (machine and working directory): how many of its files have been given to loops. */
@@ -738,6 +792,7 @@ class Simulator {
 
   /** The next template: Codex in the share asked for, spread evenly; the nested scenario first while it is asked for and not running. */
   private nextTemplate(): Template {
+    if (this.config.everyHarness) return EVERY_TEMPLATES[this.everyIdx++ % EVERY_TEMPLATES.length];
     const nestedLive = this.fleet.some((x) => x.tpl === NESTED && isLive(x));
     if (this.config.nested && !nestedLive) return NESTED;
     const codex = Math.round((this.started + 1) * this.config.codex) > this.codexStarted;
@@ -762,13 +817,17 @@ class Simulator {
     const cwd = tpl.worktree ? `${projectRoot}/.claude/worktrees/${leaf}` : projectRoot;
     const ageSec = initial ? (tpl.ageSec ?? rng.int(5, 120)) : rng.int(1, 5);
     const now = this.now();
+    // Codex's own threads vary as Codex's do; another harness's are all alike: OpenCode's answered from here, the rest not.
+    const harness = harnessOf(tpl);
+    const ownCodex = harness === 'codex';
     // The properties are evaluated in order, so the random draws (fill, then the loop's history) keep a seed's sequence.
     const s: SimSession = {
       id,
       provider: tpl.provider,
       tpl,
       machine,
-      name: (tpl.worktree ? leaf : tpl.name) + (uses > 1 ? `-${String(uses)}` : ''),
+      // --every-harness's names are titles; the others name a worktree's session after its branch.
+      name: (tpl.worktree && !this.config.everyHarness ? leaf : tpl.name) + (uses > 1 ? `-${String(uses)}` : ''),
       projectRoot,
       cwd,
       startedAt: now - ageSec * 1000,
@@ -790,10 +849,10 @@ class Simulator {
       files: [],
       steps: tpl.plan ? tpl.steps.map((spec, i) => ({ id: tpl.provider === 'codex' ? `plan-${String(i + 1)}` : String(i + 1), spec, state: 'pending', owner: null })) : null,
       agents: [],
-      hooksActive: tpl.provider === 'claude' || codexSeq % 5 !== 1,
-      observeOnly: tpl.provider === 'codex' && (!machine.daemon || codexSeq % 4 === 1),
-      desktopApp: tpl.provider === 'codex' && machine.index === 0 && codexSeq % 8 === 1,
-      exitKnown: tpl.provider === 'claude' || codexSeq % 3 === 2,
+      hooksActive: !ownCodex || codexSeq % 5 !== 1,
+      observeOnly: ownCodex ? !machine.daemon || codexSeq % 4 === 1 : tpl.provider === 'codex' && harness !== 'opencode',
+      desktopApp: ownCodex && machine.index === 0 && codexSeq % 8 === 1,
+      exitKnown: !ownCodex || codexSeq % 3 === 2,
       events: [],
       eventSeq: 0,
       rows: [],
@@ -823,7 +882,28 @@ class Simulator {
       const model = s.provider === 'codex' ? rng.pick<ModelKey>(['sol', 'luna']) : rng.pick<ModelKey>(['haiku', 'sonnet', 'opus']);
       this.spawn(s, null, 'running', sub(`Load agent ${String(n)}`, s.provider === 'codex' ? 'worker' : 'general-purpose', model, 'low'));
     }
+    if (initial && tpl.holds) this.hold(s, tpl.holds);
     this.fleet.push(s);
+  }
+
+  /**
+   * A session that starts the run in a state and keeps it until the run ends: waiting on a permission, idle, failed on a model
+   * API error (the server's errored state), or stalled since a quarter of an hour ago (the server's stuck state).
+   */
+  private hold(s: SimSession, state: NonNullable<Template['holds']>): void {
+    const forever = 1e9;
+    if (state === 'permission') this.wait(s, 'permission', s.tpl.waitNote ?? 'Bash(npm test)', forever);
+    else if (state === 'idle') this.wait(s, 'idle', null, forever);
+    else if (state === 'failed') {
+      const category = this.rng.pick(API_FAILURES[s.provider]);
+      this.ev(s, 'fail', null, `turn ended on a model API error: ${category}`, { category });
+      this.turnEnd(s, 'error');
+      this.wait(s, 'idle', null, forever);
+    } else {
+      s.quietLeft = forever;
+      s.toolOpen = false;
+      s.lastActivityAt = this.now() - 15 * 60_000;
+    }
   }
 
   /** A checkout on a machine: loops there share its files, and only they can collide on one. */
@@ -1200,18 +1280,21 @@ class Simulator {
   /** The session's report, deep-copied so it never changes once returned. */
   reportOf(s: SimSession): Report {
     const codex = s.provider === 'codex';
+    const harness = harnessOf(s.tpl);
+    // Codex's own threads carry its daemon, hooks and plan windows; another harness's reporter sends none of them.
+    const ownCodex = harness === 'codex';
     const feed = s.feed[MAIN_LOOP];
     const git = s.tpl.git;
     return structuredClone<Report>({
       v: 1,
       sentAt: this.now(),
-      provider: s.provider,
+      provider: harness,
       reporter: {
-        name: reporterOf(s.provider),
+        name: reporterOf(harness),
         version: this.config.reporterVersion,
         engineVersion: null,
-        hostSurface: 'simulator',
-        ...(codex && s.machine.daemon ? { daemonVersion: '0.164.0' } : {}),
+        hostSurface: s.tpl.surface === undefined ? 'simulator' : s.tpl.surface,
+        ...(ownCodex && s.machine.daemon ? { daemonVersion: '0.164.0' } : {}),
       },
       session: {
         id: s.id,
@@ -1233,10 +1316,10 @@ class Simulator {
         context: contextOf(Math.min(1, s.fill), windowOf(s.model)),
         costUsd: null,
         ...(codex ? { usageByModel: usageRows([s.usage, ...s.agents.map((a) => a.usage)]) } : {}),
-        rateLimits: this.rateLimitsOf(s),
+        rateLimits: codex && !ownCodex ? [] : this.rateLimitsOf(s),
         blowouts: s.hooksActive ? s.blowouts : null,
         toolFailures: s.exitKnown ? s.toolFailures : null,
-        ...(codex ? { hooksActive: s.hooksActive } : {}),
+        ...(ownCodex ? { hooksActive: s.hooksActive } : {}),
         plan: planOf(s),
         loop: s.loop,
         files: filesOf(s),
@@ -1361,6 +1444,7 @@ function readArgs(argv: string[]): Args | null {
         chaos: { type: 'boolean' },
         agents: { type: 'string' },
         nested: { type: 'boolean' },
+        'every-harness': { type: 'boolean' },
         'reporter-version': { type: 'string' },
         print: { type: 'boolean' },
         ticks: { type: 'string' },
@@ -1381,6 +1465,7 @@ function readArgs(argv: string[]): Args | null {
       chaos: v.chaos ?? false,
       extraAgents: Math.round(numberArg('agents', v.agents, 0, 190, 0)),
       nested: v.nested ?? false,
+      everyHarness: v['every-harness'] ?? false,
       reporterVersion: v['reporter-version'] ?? release.version,
       print: v.print ?? false,
       ticks: Math.round(numberArg('ticks', v.ticks, 1, 1e7, 60)),
@@ -1466,7 +1551,7 @@ async function main(): Promise<void> {
   }
 
   const sim = new Simulator(simOptions(Date.now, os.homedir()));
-  console.log(`sim: ${String(a.sessions)} sessions (Codex share ${String(a.codex)}) on ${String(a.machines)} machines, seed ${String(a.seed)}, speed ${String(a.speed)}${a.chaos ? ', chaos' : ''}${a.nested ? ', nested' : ''} -> ${a.url}`);
+  console.log(`sim: ${String(a.sessions)} sessions (${a.everyHarness ? 'every harness' : `Codex share ${String(a.codex)}`}) on ${String(a.machines)} machines, seed ${String(a.seed)}, speed ${String(a.speed)}${a.chaos ? ', chaos' : ''}${a.nested ? ', nested' : ''} -> ${a.url}`);
   let stopping = false;
   let failures = 0;
   let timer: NodeJS.Timeout | undefined;

@@ -85,7 +85,7 @@ On each machine that runs sessions:
 curl -fsSL https://raw.githubusercontent.com/IluvatarLabs/sitrep/main/scripts/get.sh | sh -s -- --claude --codex --url http://<server IP>:7487
 ```
 
-Name the harnesses the machine has: `--claude`, `--codex`, `--opencode`, `--pi`. The line asks for the admin secret
+Name the harnesses the machine has: `--claude`, `--codex`, `--opencode`, `--antigravity`, `--pi`. The line asks for the admin secret
 (not shown as you type; Settings → About shows how to read it), shows its plan, and applies it on `y`. In the dashboard,
 Machines → Add a machine gives this line with your server's address filled in.
 [Add a machine](docs/OPERATIONS.md#add-a-machine) has the form that pipes the secret from the server.
@@ -132,8 +132,9 @@ them, after the same plan and `y` ([Uninstall](docs/OPERATIONS.md#uninstall)). Y
   window reaches 90 %. [Keep a screen on it](docs/TUTORIAL.md#keep-a-screen-on-it)
 - **Tools for your agents:** two read-only MCP tools, `fleet_status` and `session_detail`, so an agent in Claude Code or
   Codex reads the board. [Agent tools](docs/OPERATIONS.md#agent-tools)
-- **Claude Code, Codex, OpenCode, Hermes Agent and Pi.** OpenCode sessions are answered for their permissions and
-  questions; Hermes and Pi sessions are shown, not answered. A value a harness does not report shows as "—", never as a
+- **Claude Code, Codex, OpenCode, Antigravity CLI, Hermes Agent and Pi.** OpenCode sessions are answered for their
+  permissions and questions; Antigravity sessions (`agy` in a terminal, `agy -p`, and `agy acp` as an app starts it), Hermes
+  and Pi sessions are shown, not answered. A value a harness does not report shows as "—", never as a
   guess, and every cost is marked "est.". [The pieces](docs/HOW-IT-WORKS.md#the-pieces)
 
 ## What you need
@@ -145,6 +146,8 @@ them, after the same plan and `y` ([Uninstall](docs/OPERATIONS.md#uninstall)). Y
 - Claude Code 2.1.287 or later.
 - Codex 0.162 or later. Answering Codex sessions also needs Codex's managed daemon on that machine.
 - OpenCode 2.4.1 or later (sessions of its background service).
+- Antigravity CLI 1.5.24 or later, on macOS (with `lsof`) or Linux, with `ps`; any other system is refused (the Antigravity
+  app and IDE are not read).
 - Pi 1.6.1 or later.
 - Docker, for Hermes: its reporter is a sidecar container.
 - A desktop browser for the dashboard, which is laid out for a window 1,440 px wide or more. A phone has a page of its

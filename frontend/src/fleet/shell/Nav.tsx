@@ -14,7 +14,7 @@
 // switch the Fleet's cards and List rows read too) gives each session row a second line (its model, plan and agents) or keeps it
 // to one, remembered per browser, one line by default.
 import { useId, useState, type ReactNode } from "react";
-import { isKnownProvider, type RefusalView } from "../../../../server/src/fleet/protocol";
+import type { RefusalView } from "../../../../server/src/fleet/protocol";
 import { ADD_MACHINE_HASH, hashFor, VIEWS, type Route, type View } from "../../route";
 import { BlowBadge, ContextBar, ModelChip } from "../components/Chips";
 import { IconChevron, IconDetails, IconX, osLogo } from "../components/Icons";
@@ -27,8 +27,8 @@ import { readJson, writeJson } from "../storage";
 import type { FleetState } from "../store";
 import { APP_KIND, APP_NAME, type SessionView } from "../types";
 import { Dots } from "../ui/Dots";
-import { MidCut } from "../ui/MidCut";
 import { Station } from "../ui/Station";
+import { Title } from "../ui/Title";
 import { Unknown } from "../ui/Unknown";
 import { useDetails } from "../useDetails";
 import { problemCount } from "../views/machines";
@@ -149,10 +149,11 @@ function waitingSince(s: SessionView): number | null {
 }
 
 /**
- * A row's second line (Details): the model with its effort, the plan's steps done when it has steps (nothing in their place
- * when it has none), and its loops running of all. No plan bar: in the sidebar's width the figure says it, and the model keeps
- * its name. Under it, on a line of its own so it takes no room from the model's name, the context window's bar when its fill
- * is reported: the cards' bar, its percent in its title.
+ * A row's lines under its name (Details). First the model with its effort, whole, on a line of its own (a model or an effort
+ * is never cut with an ellipsis); where the sidebar is too narrow even for that, it breaks between
+ * words (shell.css), never cutting the model. Then the context window's bar when its fill is reported (the cards' bar, its
+ * percent in its title), with at the line's right end the plan's steps done when it has steps (nothing in their place when it
+ * has none) and its loops running of all. No plan bar: in the sidebar's width the figure says it.
  */
 function SecondLine({ s }: { s: SessionView }) {
   const plan = planProgress(s.plan);
@@ -160,33 +161,27 @@ function SecondLine({ s }: { s: SessionView }) {
   const pct = s.context.percent;
   return (
     <>
-      <SecondLineFacts s={s} plan={plan} loops={loops} />
-      {pct === null ? null : (
-        <div className="shell-sess-ctx" title={`Context ${fmtPct(pct)}`}>
-          <ContextBar percent={pct} />
-        </div>
-      )}
-    </>
-  );
-}
-
-function SecondLineFacts({ s, plan, loops }: { s: SessionView; plan: ReturnType<typeof planProgress>; loops: ReturnType<typeof sessionCounts> }) {
-  return (
-    <div className="shell-sess-l2">
-      {s.model === null && s.modelFamily === "other" && isKnownProvider(s.provider) ? <Unknown reason="Model not reported" /> : <ModelChip provider={s.provider} family={s.modelFamily} model={s.model} effort={s.effort} />}
-      {plan ? (
-        <>
+      <div className="shell-sess-l2">
+        <ModelChip provider={s.provider} family={s.modelFamily} model={s.model} effort={s.effort} />
+      </div>
+      <div className="shell-sess-l3">
+        {pct === null ? null : (
+          <div className="shell-sess-ctx" title={`Context ${fmtPct(pct)}`}>
+            <ContextBar percent={pct} />
+          </div>
+        )}
+        {plan ? (
           <span className="shell-sess-fig" title="Plan steps done">
             {`${plan.done}/${plan.total}`}
             <span className="ui-vh"> plan steps done</span>
           </span>
-        </>
-      ) : null}
-      <span className="shell-sess-fig shell-sess-agents" title="Agents running / all, the main loop included">
-        {`${loops.running}/${loops.all}`}
-        <span className="ui-vh"> agents running</span>
-      </span>
-    </div>
+        ) : null}
+        <span className="shell-sess-fig" title="Agents running / all, the main loop included">
+          {`${loops.running}/${loops.all}`}
+          <span className="ui-vh"> agents running</span>
+        </span>
+      </div>
+    </>
   );
 }
 
@@ -214,7 +209,7 @@ function SessionRow({ s, name, nested, now, current, fresh, detailed }: RowProps
     <>
       <Station kind={state} />
       <span className="shell-sess-name">
-        <MidCut text={name} />
+        <Title text={name} />
       </span>
       <span className="ui-vh">{`, ${STATE_WORD[state]}, ${harness}`}</span>
       <Logo className="shell-sess-logo" />

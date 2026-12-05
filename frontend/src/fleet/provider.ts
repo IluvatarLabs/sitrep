@@ -1,9 +1,10 @@
 // The harnesses, once: the name the console calls each by, the app a session of it is answered in, and its maker's logo. The two
-// the console knows have their own; any other name the server accepts (Hermes first) is shown by that name, with our generic
-// monitor glyph, never as Claude or Codex.
+// the console has behaviour of its own for, and every other harness SITREP reports or reads traces from, have their own; any
+// other name the server accepts is shown by that name, with our generic monitor glyph, never as one of these.
 import type { ComponentType } from "react";
 import { isHeadlessSurface, isKnownProvider } from "../../../server/src/fleet/protocol";
-import { IconMachine, LogoClaude, LogoOpenAI } from "./components/Icons";
+import { IconMachine, LogoAntigravity, LogoClaude, LogoCopilot, LogoGoose, LogoHermes, LogoOpenAI, LogoOpenCode, LogoPi, LogoQwen } from "./components/Icons";
+import { hasMark, type MarkedHarness } from "./marks";
 import type { Provider, ProviderName } from "./types";
 
 export interface ProviderInfo {
@@ -21,13 +22,30 @@ export const PROVIDER: Readonly<Record<Provider, ProviderInfo>> = {
 };
 
 /**
- * A harness as the console shows it, for every name the server accepts: its own entry (protocol isKnownProvider), else its
- * name as reported for its name and its app, and our generic monitor glyph (Icons IconMachine, the glyph for an OS nobody
- * named) for its logo; a place that shows only a logo also shows that name (Chips ModelChip).
+ * The other harnesses SITREP reports or reads traces from (marks.ts MARKED_HARNESSES), each by its maker's name and mark
+ * (components/Icons; the sources in frontend/THIRD_PARTY_NOTICES.md).
+ */
+const MARKED: Readonly<Record<MarkedHarness, ProviderInfo>> = {
+  antigravity: { name: "Antigravity", app: "Antigravity", Logo: LogoAntigravity },
+  hermes: { name: "Hermes", app: "Hermes", Logo: LogoHermes },
+  opencode: { name: "OpenCode", app: "OpenCode", Logo: LogoOpenCode },
+  pi: { name: "Pi", app: "Pi", Logo: LogoPi },
+  "github-copilot": { name: "GitHub Copilot", app: "GitHub Copilot", Logo: LogoCopilot },
+  goose: { name: "Goose", app: "Goose", Logo: LogoGoose },
+  "qwen-code": { name: "Qwen Code", app: "Qwen Code", Logo: LogoQwen },
+};
+
+/**
+ * A harness as the console shows it, for every name the server accepts: its own entry (PROVIDER, MARKED), else its name as
+ * reported for its name and its app, and our generic monitor glyph (Icons IconMachine, the glyph for an OS nobody named) for
+ * its logo; a place that shows only a logo also shows that name (Chips HarnessName).
  */
 export function providerInfo(p: ProviderName): ProviderInfo {
-  return isKnownProvider(p) ? PROVIDER[p] : { name: p, app: p, Logo: IconMachine };
+  if (isKnownProvider(p)) return PROVIDER[p];
+  return hasMark(p) ? MARKED[p as MarkedHarness] : { name: p, app: p, Logo: IconMachine };
 }
+
+export { hasMark };
 
 /**
  * Where a session runs (SessionView.hostSurface: Claude Code's surface, or the Codex thread's originator as Codex writes it), as a
@@ -49,6 +67,9 @@ const SURFACE = new Map<string, string | null>([
   // Poly: a Claude Code session it runs through the Agent SDK (claude-reporter's `client`) or a Codex thread its own
   // app-server started (originator `poly`).
   ["poly", "Poly"],
+  // Antigravity's `agy acp`: a session an app started over the Agent Client Protocol. Antigravity records no client's name,
+  // so the label names the kind of app, never one.
+  ["acp", "ACP client"],
 ]);
 
 export function surfaceLabel(surface: string | null): string | null {

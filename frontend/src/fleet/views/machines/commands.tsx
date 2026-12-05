@@ -22,7 +22,7 @@ export interface CommandSpec {
 }
 
 /** The harnesses Add a machine installs, in its order; each name is the installer's flag (`--opencode`) and the harness's own (protocol ProviderName). */
-export const HARNESSES = ["claude", "codex", "opencode", "pi"] as const;
+export const HARNESSES = ["claude", "codex", "antigravity", "opencode", "pi"] as const;
 export type Harness = (typeof HARNESSES)[number];
 
 /**
@@ -52,7 +52,7 @@ export const reinstallCommand = (url: string): string => `npx tsx scripts/instal
 /**
  * Update, in the machine's own clone: pull fast-forward only, install the packages and build every workspace,
  * then the installer with no component named, which acts on the reporters installed here (the Claude plugin, codex-reporter,
- * opencode-reporter, the Pi extension), so no list of the machine's harnesses is needed. No --url: the saved one is kept
+ * opencode-reporter, antigravity-reporter, the Pi extension), so no list of the machine's harnesses is needed. No --url: the saved one is kept
  * (install.ts), so an update copied through a tunnel cannot point reporters at localhost. The admin secret already on the
  * machine is kept too (the installer says when there is none, and doctor flags it; reinstallCommand passes one).
  */

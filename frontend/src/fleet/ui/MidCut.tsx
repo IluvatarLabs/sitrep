@@ -1,7 +1,7 @@
-// A name cut in the middle when it does not fit, so names that differ only at their end ("…tests-159", "…tests-160") stay
-// apart: the standard CSS middle truncation, a head that ends in "…" and a tail of the last characters that never shrinks.
+// An id or a branch cut in the middle when it does not fit, so ones that differ only at their end ("…tests-159", "…tests-160")
+// stay apart: the standard CSS middle truncation, a head that ends in "…" and a tail of the last characters that never shrinks.
 // Whole when it fits; the full text is always the title, and what assistive tech reads (the two parts are hidden from it, so
-// no break is read at the cut). Styles: ui.css (.ui-midcut).
+// no break is read at the cut). Styles: ui.css (.ui-midcut). Titles end in "…" instead (ui/Title).
 
 /** Characters the tail keeps. */
 const TAIL = 8;

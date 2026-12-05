@@ -5,50 +5,62 @@
 
 /* ---- line icons (drawn by ui.css) at these pieces' size --------------------------------------------------------------- */
 
-:is(.chip, .blow, .git) svg.i {
+:is(.model, .chip, .blow, .git) svg.i {
   width: 12px;
   height: 12px;
 }
 
-/* ---- chips: a model chip (the harness's logo, the model, its effort) and the tag chips on a card --------------------- */
+/* ---- a model (the harness's logo, the model, its effort): text in its line, no box ------------------------------------ */
 
-.chip {
+.model {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   max-width: 100%;
   min-width: 0;
-  padding: 0 6px;
   font-size: var(--t-xs);
   font-weight: 500;
   line-height: 18px;
   color: var(--ink-2);
   white-space: nowrap;
-  border: 1px solid var(--edge);
-  border-radius: var(--r-control);
 }
-/* Where a session runs (SurfaceChip): plain text, so a value shown as sent that is too long ends in "…" (a flex box's own text
-   takes no ellipsis). */
-.chip.surface {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-/* In a narrow place the model's name gives way; the logo, a generic harness's name and the effort keep their size. */
+/* Only where the place is narrower than the model's whole name does that name give way, with "…" (its id is the title); the
+   logo, a generic harness's name and the effort keep their size. */
 .chip-harness {
   flex: none;
 }
-.chip-name {
+.model-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+/* ---- a tag chip: where a session runs (SurfaceChip) ---------------------------------------------------------------------- */
+
+.chip {
+  display: block;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0 6px;
+  font-size: var(--t-xs);
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--ink-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 1px solid var(--edge);
+  border-radius: var(--r-control);
+}
+
 /* The effort: its word in the chip's own type, then five bars filled to its level in the level's colour: low orange,
    medium green, high blue, xhigh purple, max one colour per bar. Codex's scale lands on the same five
    (Chips.tsx effortLevel). */
-.eff-word {
+.model-eff {
+  display: inline-flex;
   flex: none;
+  align-items: center;
+  gap: 5px;
 }
 .eff {
   display: inline-flex;

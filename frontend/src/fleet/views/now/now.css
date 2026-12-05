@@ -280,13 +280,13 @@
 }
 
 /* ---- the List: a row in two lines, each held to its height. Columns: the fold, the mark, the name, the model, Context,
-   Est. cost, Time, the pin (useResizable's MIN_MAIN is measured from these). The model's 192 px holds the widest chip whole
-   ("GPT-6 Luna minimal", 191 px in WebKit). ------------------------------------------------------------------------------ */
+   Est. cost, Time, the pin (useResizable's MIN_MAIN is measured from these). The model's 264 px holds the widest model a
+   harness reports whole, its logo and effort with it ("gemini-4-hydrogen-tiered medium", 258 px in Chromium). -------------- */
 
 .lr-head,
 .lr-line {
   display: grid;
-  grid-template-columns: 24px 16px minmax(0, 1fr) 192px 72px 72px 64px 24px;
+  grid-template-columns: 24px 16px minmax(0, 1fr) 264px 72px 72px 64px 24px;
   column-gap: var(--s2);
 }
 .lr-line {
@@ -359,8 +359,8 @@ button.lr-fold:hover {
   grid-area: mark;
   display: inline-flex;
 }
-/* The name, cut with "…", then where it runs when that is not a terminal (a tag chip, Chips SurfaceChip, which a listed label's
-   short name keeps whole). */
+/* The name, cut with "…", then where it runs when that is not a terminal (a tag chip, Chips SurfaceChip): the tag keeps its
+   size, so only the title gives way. */
 .lr-name {
   grid-area: name;
   display: flex;
@@ -375,16 +375,12 @@ button.lr-fold:hover {
   white-space: nowrap;
 }
 .lr-name > .surface {
-  flex: 0 1 auto;
+  flex: none;
 }
 .lr-model {
   grid-area: model;
   display: flex;
   min-width: 0;
-}
-.lr-model > .chip {
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .lr-fig {
   display: inline-flex;

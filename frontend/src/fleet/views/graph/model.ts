@@ -6,7 +6,7 @@ import { fmtAge, plural } from "../../format";
 import type { GroupBy } from "../../groups";
 import { familyName, parentOf } from "../../logic";
 import { openAsk, STATE_WORD, stateLine, stateOf, type State } from "../../states";
-import { isKnownProvider } from "../../../../../server/src/fleet/protocol";
+import { hasMark } from "../../marks";
 import type { AgentView, ModelFamily, ProviderName, SessionView } from "../../types";
 import { dotsText } from "../../ui/Dots";
 import { stationWord } from "../../ui/Station";
@@ -54,9 +54,9 @@ const word = (m: Mark) => stationWord(m).charAt(0).toUpperCase() + stationWord(m
 const modelOf = (family: ModelFamily, id: string | null) => (id === null ? null : familyName(family, id));
 const base = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 const loop = (sessionId: string, agentId: string | null) => `${sessionId}\n${agentId ?? ""}`;
-/** A loop's second line: its model, state and age; a harness without a logo of its own leads with its name (provider providerInfo). */
+/** A loop's second line: its model, state and age; a harness without a logo of its own leads with its name (marks hasMark). */
 const lines = (provider: ProviderName, model: string | null, mark: Mark, age: string): Pick<GraphNode, "sub" | "room"> => {
-  const what = isKnownProvider(provider) ? model : dotsText([provider, model]);
+  const what = hasMark(provider) ? model : dotsText([provider, model]);
   return { sub: dotsText([what, word(mark), age]), room: dotsText([what, ROOM]) };
 };
 
@@ -198,12 +198,11 @@ export const LOGO = 18;
 /** The collision mark, an ink diamond centred on 0 0 (a file two loops edited): a node's corner, a Problems row. */
 export const CLASH_D = "M0 -4.6L4.6 0L0 4.6L-4.6 0Z";
 
-/** A name in at most `n` characters, cut in the middle so names that share a start stay apart. */
+/** A name in at most `n` characters: its start and "…" where it is longer, as every title is cut (ui/Title). */
 function cut(text: string, n: number): string {
   const c = [...text];
   if (c.length <= n) return text;
-  const head = Math.ceil((n - 1) * 0.6);
-  return `${c.slice(0, head).join("").trimEnd()}…${c.slice(c.length - (n - 1 - head)).join("").trimStart()}`;
+  return `${c.slice(0, n - 1).join("").trimEnd()}…`;
 }
 
 /** The room Fit keeps around the graph, and above it for the zoom controls; the least and the most zoom. */
@@ -225,7 +224,7 @@ const K_FLOOR = 0.5;
  */
 const SLACK = 2;
 
-/** A label's form: its name in at most `chars` characters, cut in the middle, with its second line or not. */
+/** A label's form: its name in at most `chars` characters, ending in "…" where it is longer, with its second line or not. */
 export interface Form {
   chars: number;
   sub: boolean;

@@ -2,12 +2,12 @@
 // context and plan bars, and an agent's square. Styles: chips.css; logos: ui.css. A state is drawn by ui/Station, its colour by
 // stationColor.
 import type { CSSProperties, HTMLAttributes } from "react";
-import { EFFORTS, isKnownProvider, type Effort } from "../../../../server/src/fleet/protocol";
+import { EFFORTS, type Effort } from "../../../../server/src/fleet/protocol";
 import { COST_PARTIAL_WHY, fmtCost, fmtPct, plural } from "../format";
 import { familyName } from "../logic";
-import { providerInfo, surfaceLabel } from "../provider";
+import { hasMark, providerInfo, surfaceLabel } from "../provider";
 import type { AgentView, ModelFamily, ProviderName, SessionView } from "../types";
-import { Dots } from "../ui/Dots";
+import { Dots, dotsText } from "../ui/Dots";
 import { MidCut } from "../ui/MidCut";
 import { stationColor } from "../ui/Station";
 import { Unknown } from "../ui/Unknown";
@@ -66,36 +66,38 @@ function EffortBars({ effort }: { effort: string }) {
 }
 
 /**
- * A harness's name, shown after its logo where the logo is not its own (provider providerInfo: our generic glyph, "[▭] hermes").
- * For Claude and Codex, whose logos say it, nothing; or with `spoken`, where no other words name the harness, the name for
- * assistive technology only, as the state bar names its plan windows. The model chip and the wall view draw it.
+ * A harness's name, shown after its logo where the logo is not its maker's (provider providerInfo: our generic glyph, "[▭]
+ * edge-app"). For a harness with its own mark (marks hasMark), which says it, nothing; or with `spoken`, where no other words
+ * name the harness, the name for assistive technology only, as the state bar names its plan windows. The model and the wall view
+ * draw it.
  */
 export function HarnessName({ provider, spoken = false }: { provider: ProviderName; spoken?: boolean }) {
   const { name } = providerInfo(provider);
-  if (!isKnownProvider(provider)) return <span className="chip-harness">{name}</span>;
+  if (!hasMark(provider)) return <span className="chip-harness">{name}</span>;
   return spoken ? <span className="ui-vh">{` ${name} `}</span> : null;
 }
 
 /**
- * "[logo] Opus 5.5 high ▮▮▮▯▯": the harness's logo, the model by its harness's own name, then the effort word as Codex's status
- * line prints it ("gpt-5.2-codex medium"), then its bars (EffortBars). The model id is the title. Nothing in the effort's place
- * when it is not reported (a stored session keeps none). A harness with no logo of its own (provider providerInfo) is named
- * after the generic glyph, "[▭] hermes Sonnet 5.5", and with no model reported the chip is that name alone.
+ * "[logo] Opus 5.5 high ▮▮▮▯▯", as text in the line it stands in, no box: the harness's logo, the model as its maker names it
+ * (logic familyName), then the effort word as Codex's status line prints it ("gpt-5.2-codex medium") and its bars (EffortBars),
+ * the two held together so a line too narrow for the whole model moves them as one (the sidebar's). Its title is the harness
+ * and the model's id; assistive technology hears the harness's name with the model. Nothing in the
+ * effort's place when it is not reported (a stored session keeps none); "—" in the model's, with why. A harness with no mark of
+ * its own is named after the generic glyph, "[▭] edge-app Sonnet 5.5".
  */
 export function ModelChip({ provider, family, model, effort = null }: { provider: ProviderName; family: ModelFamily; model: string | null; effort?: string | null }) {
-  const known = isKnownProvider(provider);
   const { Logo, name } = providerInfo(provider);
-  const modelShown = known || model !== null || family !== "other";
+  const reported = model !== null || family !== "other";
   return (
-    <span className="chip" title={model ?? (known ? undefined : name)}>
+    <span className="model" title={dotsText([name, model])}>
       <Logo />
-      <HarnessName provider={provider} />
-      {modelShown ? <span className="chip-name">{familyName(family, model)}</span> : null}
+      <HarnessName provider={provider} spoken />
+      {reported ? <span className="model-name">{familyName(family, model)}</span> : <Unknown reason="Model not reported" />}
       {effort ? (
-        <>
+        <span className="model-eff">
           <span className="eff-word">{effort}</span>
           <EffortBars effort={effort} />
-        </>
+        </span>
       ) : null}
     </span>
   );

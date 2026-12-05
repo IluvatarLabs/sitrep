@@ -1,7 +1,6 @@
 // The Fleet's controls and small shared parts: the layout switch, Group, Sort, the Background chip and Expand all;
 // the Attention header and its two lists' headings; a group's header; a pin; the disclosure chevron; the shell's passing notice.
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { isKnownProvider } from "../../../../../server/src/fleet/protocol";
 import { ModelChip } from "../../components/Chips";
 import { osLogo } from "../../components/Icons";
 import { PlanWindows } from "../../components/PlanWindows";
@@ -108,9 +107,8 @@ export function FleetControls({ fleet, background }: { fleet: FleetPrefsApi; bac
   );
 }
 
-/** "[logo] Opus 5.5 ▮▮▮▯▯" for a loop, or "—" when its model is not reported; a harness without its own logo keeps its named chip. */
+/** "[logo] Opus 5.5 high ▮▮▮▯▯" for a loop (Chips ModelChip), "[logo] —" when its model is not reported. */
 export function Model({ provider, m }: { provider: ProviderName; m: Pick<SessionView, "modelFamily" | "model" | "effort"> }) {
-  if (m.model === null && m.modelFamily === "other" && isKnownProvider(provider)) return <Unknown reason="Model not reported" />;
   return <ModelChip provider={provider} family={m.modelFamily} model={m.model} effort={m.effort} />;
 }
 

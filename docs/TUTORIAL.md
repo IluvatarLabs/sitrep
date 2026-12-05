@@ -66,7 +66,7 @@ running after you log out, the firewall, and host names.
 ## Add a machine
 
 1. Press **+** beside Machines in the sidebar, or **Add a machine** on Machines.
-2. Pick the machine's OS and the harnesses it runs: Claude Code, Codex, OpenCode, Pi.
+2. Pick the machine's OS and the harnesses it runs: Claude Code, Codex, OpenCode, Antigravity, Pi.
 3. **Copy** the line and run it on that machine. It asks for the admin secret (not shown as you type), shows its plan,
    and applies it when you type `y`.
 4. Do what the sheet lists under the line for the harnesses you picked, such as quitting each Claude Code session
@@ -152,7 +152,8 @@ You can still answer in the terminal. The first answer wins, and the panel says 
 a session waits, its others read "Queued".
 
 Claude Code sessions can be answered, Codex sessions in Codex's managed daemon, and OpenCode's permissions and
-questions. Others read "Answer in its terminal" or "Answer in the Codex app"
+questions. Others read "Answer in its terminal", "Answer in the Codex app", or, for an Antigravity session, "Answer in
+antigravity" ("Answer in the app that started it" for one an app started with `agy acp`)
 ([How answering works](HOW-IT-WORKS.md#answering)).
 
 **To send a message,** use the box at the foot of a session's page: type, and press Enter (Shift+Enter starts a new
@@ -273,7 +274,7 @@ see what the fleet is doing and look into one session. They cannot answer, messa
 
 ## Trace your own apps
 
-Any app — or coding agent with built-in OpenTelemetry, such as GitHub Copilot or Qwen Code — that sends
+Any app — or coding agent with built-in OpenTelemetry, such as GitHub Copilot, Goose or Qwen Code — that sends
 OpenTelemetry traces shows its model and tool calls as sessions, beside your agents.
 [OpenTelemetry traces](OPERATIONS.md#opentelemetry-traces) says how to set it up.
 

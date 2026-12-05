@@ -27,16 +27,21 @@ describe('OpenTelemetry traces', () => {
     const fleet = new Fleet(new FleetDb(openDb(':memory:')), TEST_CONFIG, new Pricing({ 'model-x': { label: 'X', std: { input: 2, output: 10, cacheRead: 0.5, cacheWrite: 2.5, cacheWrite1h: 4 } } }), () => T0 + 2000);
     const app = express().use('/api/fleet', createFleetRouter(fleet, { token: SECRET }));
     const post = (body: object) => request(app).post('/api/fleet/v1/traces').set(TOKEN_HEADER, SECRET).send(body);
-    // The model call and the failed tool call end first; their agent span, the trace's root and the only span to name the
-    // conversation (as opentelemetry-util-genai sets it), comes in a later export. The model call holds a span of its own that
-    // reports the same response, as Goose's does: one request. The tool call holds its own failed execution step, which names
-    // the tool but no operation, as Qwen Code's does: one call, one failure.
-    const chat: [string, string | number][] = [['gen_ai.operation.name', 'chat'], ['gen_ai.response.model', 'model-x'], ['gen_ai.response.id', 'resp-1'], ['gen_ai.usage.input_tokens', 1200], ['gen_ai.usage.cache_read.input_tokens', 1000], ['gen_ai.usage.output_tokens', 40]];
+    // The model calls and the failed tool call end first; their agent span, the trace's root and the only span to name the
+    // conversation (as opentelemetry-util-genai sets it), comes in a later export. Each model call is reported as Goose reports
+    // one: a chat span with no cached-input field, holding a span of its own for the same response that has it: one request,
+    // priced with its cache reads. The tool call holds its own failed execution step, which names the tool but no operation, as
+    // Qwen Code's does: one call, one failure.
+    const chat: [string, string | number][] = [['gen_ai.operation.name', 'chat'], ['gen_ai.response.model', 'model-x'], ['gen_ai.usage.input_tokens', 1200], ['gen_ai.usage.output_tokens', 40]];
+    const cached = (response: string | null): [string, string | number][] => [...chat, ['gen_ai.usage.cache_read.input_tokens', 1000], ...(response ? [['gen_ai.response.id', response] as [string, string]] : [])];
     const calls = exportOf(
-      span('00f067aa0ba902ba', '00f067aa0ba902b7', chat),
-      span('00f067aa0ba902b7', 'b7ad6b7169203331', chat),
+      span('00f067aa0ba902ba', '00f067aa0ba902b7', cached('resp-1')),
+      span('00f067aa0ba902b7', 'b7ad6b7169203331', [...chat, ['gen_ai.response.id', 'resp-1']]),
       // Inside it too, a request that reports another response with the same figures: a request of its own, priced.
-      span('00f067aa0ba902bb', '00f067aa0ba902b7', chat.map(([k, v]): [string, string | number] => [k, k === 'gen_ai.response.id' ? 'resp-2' : v])),
+      span('00f067aa0ba902bb', '00f067aa0ba902b7', cached('resp-2')),
+      // A provider that gives no response id (Goose's Bedrock, say): the same one request.
+      span('00f067aa0ba902bd', '00f067aa0ba902bc', cached(null)),
+      span('00f067aa0ba902bc', 'b7ad6b7169203331', chat),
       span('00f067aa0ba902b9', '00f067aa0ba902b8', [['gen_ai.tool.name', 'lookup_order']], true),
       span('00f067aa0ba902b8', 'b7ad6b7169203331', [['gen_ai.operation.name', 'execute_tool'], ['gen_ai.tool.name', 'lookup_order'], ['error.type', 'HTTPError']], true),
     );
@@ -44,13 +49,13 @@ describe('OpenTelemetry traces', () => {
     await post(calls); // The exporter resends it.
     expect(fleet.liveViews()).toEqual([expect.objectContaining({ nativeId: TRACE, status: 'running', toolFailures: 1 })]);
     await post(exportOf(span('b7ad6b7169203331', null, [['gen_ai.operation.name', 'invoke_agent'], ['gen_ai.agent.name', 'Support Agent'], ['gen_ai.conversation.id', 'conv-1']])));
-    // Two requests, each 200 uncached × $2 + 1,000 cache reads × $0.50 + 40 × $10, per million: $0.0026, in the conversation alone.
+    // Three requests, each 200 uncached × $2 + 1,000 cache reads × $0.50 + 40 × $10, per million: $0.0039, in the conversation alone.
     const views = fleet.liveViews();
     expect(views).toHaveLength(1);
     const [view] = views;
-    expect(view).toMatchObject({ nativeId: 'conv-1', name: 'Support Agent', provider: 'support-bot', status: 'waiting', waitReason: 'idle', toolFailures: 0, costUsd: expect.closeTo(0.0026, 9) });
-    expect(view?.record).toMatchObject({ turns: 1, requests: 2, toolCalls: 1, knownCalls: 1, failedCalls: 1 });
-    expect(fleet.kpis().costToday).toBeCloseTo(0.0026, 9);
+    expect(view).toMatchObject({ nativeId: 'conv-1', name: 'Support Agent', provider: 'support-bot', status: 'waiting', waitReason: 'idle', toolFailures: 0, costUsd: expect.closeTo(0.0039, 9) });
+    expect(view?.record).toMatchObject({ turns: 1, requests: 3, toolCalls: 1, knownCalls: 1, failedCalls: 1 });
+    expect(fleet.kpis().costToday).toBeCloseTo(0.0039, 9);
     expect(fleet.rows(view!.id, {}).rows.find((r) => r.kind === 'turn')).toMatchObject({ t1: T0 + 1000, end: 'answer' });
     expect(fleet.issues('all', false, true).issues).toEqual([expect.objectContaining({ tool: 'lookup_order', calls: 1 })]);
     fleet.close();

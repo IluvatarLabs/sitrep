@@ -5,21 +5,17 @@
 // Dry run by default; --apply carries it out. The plugins are removed with the `claude` and `codex` plugin commands, which
 // delete their own marketplace, enable and option entries; Claude Code's telemetry keys that install set in its user settings
 // are removed while they still run our helper; no hook entry in ~/.claude/settings.json or ~/.codex/hooks.json is touched.
-// The Pi extension file is removed only while it starts with install's marker. An Antigravity reporter an earlier install left
-// (SITREP has withdrawn it while it is rebuilt) is removed too: its service, and its plugin through `agy`'s own plugin command
-// where the plugin is there. Configs, the telemetry token file, the Codex headers helper, the database, logs, the reporters'
-// saved state and the hook spools are deleted only with --purge. The
+// The Pi extension file is removed only while it starts with install's marker. Configs, the telemetry token file, the Codex
+// headers helper, the database, logs, the reporters' saved state and the hook spools (a 0.5.3 Antigravity reporter's and its
+// config among them) are deleted only with --purge. The
 // machine id is never deleted: a new id would make the server list a reinstalled machine twice. With no component named, it
 // removes the reporters installed on this machine (installedHere in install.ts).
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import {
-  ANTIGRAVITY_ENV,
-  ANTIGRAVITY_PLUGIN_DIR,
-  ANTIGRAVITY_PLUGIN_NAME,
+  ANTIGRAVITY_LEFT_FILES,
   ANTIGRAVITY_REPORTER,
-  ANTIGRAVITY_SPOOL,
   ANTIGRAVITY_STATE,
   CLAUDE_SETTINGS,
   CODEX_MCP_HELPER,
@@ -36,7 +32,6 @@ import {
   REPORTER_ENV,
   SERVER,
   SERVER_ENV,
-  agyVersion,
   claudeMarket,
   codexMarket,
   disableService,
@@ -62,7 +57,7 @@ Dry run by default: prints every file it would delete and every command it would
 Add --apply to make the changes.
 
 Components (with none named, the reporters installed on this machine are removed: the Claude plugin,
-codex-reporter, opencode-reporter, an Antigravity reporter and the Pi extension, each found as doctor finds it; never
+codex-reporter, opencode-reporter, antigravity-reporter and the Pi extension, each found as doctor finds it; never
 the server):
   --server       Stop the server's user service and delete its unit
   --claude       Uninstall the sitrep-reporter plugin and remove this repository's Claude plugin marketplace;
@@ -70,17 +65,14 @@ the server):
   --codex        Uninstall the sitrep-codex plugin, remove this repository's Codex plugin marketplace, stop
                  the codex-reporter user service and delete its unit
   --opencode     Stop the opencode-reporter user service and delete its unit
-  --antigravity  Remove an Antigravity reporter an earlier install left (SITREP has withdrawn it while it is
-                 rebuilt): stop the antigravity-reporter user service and delete its unit, and uninstall the
-                 sitrep-antigravity plugin where it is there. Add --purge to delete its config, which holds the
-                 admin secret, too
+  --antigravity  Stop the antigravity-reporter user service and delete its unit
   --pi           Delete the Pi extension file install added (only while it starts with install's marker line)
 
 Options:
   --purge     Also delete the named components' data: the server's config and database (dashboard history), the
-              reporters' configs and saved state (~/.sitrep/codex-reporter.env only when neither codex-reporter nor
-              opencode-reporter stays), the telemetry token file, the Codex headers helper, the service logs and the
-              hook spools in ~/.sitrep
+              reporters' configs and saved state (~/.sitrep/codex-reporter.env only when none of codex-reporter,
+              opencode-reporter and antigravity-reporter stays), the telemetry token file, the Codex headers helper,
+              the service logs and the hook spools in ~/.sitrep
   --apply     Make the changes
   -h, --help  Show this help
 
@@ -133,12 +125,21 @@ function uninstallPlan(o: UninstallOptions): Step[] {
       ],
     });
   }
-  // codex-reporter and opencode-reporter read one config: it is deleted only when neither service stays.
-  const codexStays = !o.codex && fs.existsSync(serviceFile(CODEX_REPORTER));
-  const opencodeStays = !o.opencode && fs.existsSync(serviceFile(OPENCODE_REPORTER));
-  const keptEnv = (who: string): Action[] => (fs.existsSync(REPORTER_ENV) ? [{ kind: 'note', text: `Kept ${tilde(REPORTER_ENV)}: ${who} still reads it.` }] : []);
+  // codex-reporter, opencode-reporter and antigravity-reporter read one config: it is deleted only when none of them stays, by
+  // the first of their steps in this run.
+  const stays = (named: boolean, svc: typeof CODEX_REPORTER, name: string): string[] => (!named && fs.existsSync(serviceFile(svc)) ? [name] : []);
+  const staying = [...stays(o.codex, CODEX_REPORTER, 'codex-reporter'), ...stays(o.opencode, OPENCODE_REPORTER, 'opencode-reporter'), ...stays(o.antigravity, ANTIGRAVITY_REPORTER, 'antigravity-reporter')];
+  const keptEnv: Action[] = staying.length && fs.existsSync(REPORTER_ENV) ? [{ kind: 'note', text: `Kept ${tilde(REPORTER_ENV)}: ${staying.join(' and ')} still ${staying.length > 1 ? 'read' : 'reads'} it.` }] : [];
+  let envTaken = false;
+  /** The shared config, for the first step in this run to take: a note that it is kept, or the file to purge. */
+  const sharedEnv = (): { kept: Action[]; purge: string[] } => {
+    if (envTaken) return { kept: [], purge: [] };
+    envTaken = true;
+    return staying.length ? { kept: keptEnv, purge: [] } : { kept: [], purge: [REPORTER_ENV] };
+  };
   if (o.codex) {
     const market = codexMarket();
+    const env = sharedEnv();
     steps.push({
       title: 'Codex',
       blockers: [],
@@ -152,46 +153,41 @@ function uninstallPlan(o: UninstallOptions): Step[] {
         { kind: 'note', text: `The hooks' trust stays in Codex's own files: in ~/.codex/config.toml under [hooks.state], in the keys that start with "${market.plugin}:", and in a baseline file in ~/.codex/.hook-trust/. Neither does anything once the plugin is gone; delete the [hooks.state] entries by hand if you want them gone too.` },
         // The agent tools are the owner's own registration in Codex, by Codex's command or a pasted block; removing it is Codex's.
         { kind: 'note', text: "If you added SITREP's agent tools to Codex, `codex mcp remove sitrep` removes them; ~/.codex/config.toml is left as it is." },
-        ...(opencodeStays ? keptEnv('opencode-reporter') : []),
+        ...env.kept,
         ...purgeActions(
           o,
-          [...(opencodeStays ? [] : [REPORTER_ENV]), path.join(DATA_HOME, 'codex-reporter-state.json'), CODEX_REPORTER.log, path.join(DATA_HOME, 'codex-hooks.ndjson'), path.join(DATA_HOME, 'codex-hooks.ndjson.1'), CODEX_MCP_HELPER],
-          `the codex-reporter ${opencodeStays ? '' : 'config, '}saved state, log, hook spool and agent tools helper`,
+          [...env.purge, path.join(DATA_HOME, 'codex-reporter-state.json'), CODEX_REPORTER.log, path.join(DATA_HOME, 'codex-hooks.ndjson'), path.join(DATA_HOME, 'codex-hooks.ndjson.1'), CODEX_MCP_HELPER],
+          `the codex-reporter ${env.purge.length ? 'config, ' : ''}saved state, log, hook spool and agent tools helper`,
         ),
       ],
     });
   }
   if (o.opencode) {
-    // With --codex in this run, the Codex step above takes the shared config.
-    const env = !o.codex && !codexStays;
+    const env = sharedEnv();
     steps.push({
       title: 'OpenCode',
       blockers: [],
       actions: [
         ...disableService(OPENCODE_REPORTER),
-        ...(codexStays ? keptEnv('codex-reporter') : []),
-        ...purgeActions(o, [...(env ? [REPORTER_ENV] : []), path.join(DATA_HOME, 'opencode-reporter-state.json'), OPENCODE_REPORTER.log], `the opencode-reporter ${env ? 'config, ' : ''}saved state and log`),
+        ...env.kept,
+        ...purgeActions(o, [...env.purge, path.join(DATA_HOME, 'opencode-reporter-state.json'), OPENCODE_REPORTER.log], `the opencode-reporter ${env.purge.length ? 'config, ' : ''}saved state and log`),
       ],
     });
   }
   if (o.antigravity) {
-    // The plugin through Antigravity's own command where `agy` is on the PATH, and only when the plugin is there: that command
-    // rewrites Antigravity's plugin records even for a name it does not have. Its folder goes either way.
-    const plugin: Action[] = [];
-    if (fs.existsSync(ANTIGRAVITY_PLUGIN_DIR)) {
-      if (agyVersion() !== null) plugin.push({ kind: 'run', argv: ['agy', 'plugin', 'uninstall', ANTIGRAVITY_PLUGIN_NAME], mayFail: true });
-      plugin.push({ kind: 'remove', path: ANTIGRAVITY_PLUGIN_DIR });
-    }
+    const env = sharedEnv();
     steps.push({
       title: 'Antigravity',
       blockers: [],
       actions: [
         ...disableService(ANTIGRAVITY_REPORTER),
-        ...plugin,
+        ...env.kept,
+        // With the reporter's own files, what the 0.5.3 reporters left: their hook spool and their config, which holds the
+        // admin secret.
         ...purgeActions(
           o,
-          [ANTIGRAVITY_ENV, ANTIGRAVITY_STATE, ANTIGRAVITY_REPORTER.log, ANTIGRAVITY_SPOOL, `${ANTIGRAVITY_SPOOL}.1`],
-          'the antigravity-reporter config (it holds the admin secret), saved state, log and hook spool',
+          [...env.purge, ANTIGRAVITY_STATE, ANTIGRAVITY_REPORTER.log, ...ANTIGRAVITY_LEFT_FILES],
+          `the antigravity-reporter ${env.purge.length ? 'config, ' : ''}saved state and log, and a 0.5.3 reporter's config (it holds the admin secret) and hook spool`,
         ),
       ],
     });

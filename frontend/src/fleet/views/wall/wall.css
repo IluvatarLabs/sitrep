@@ -75,58 +75,54 @@
   --wc-edge: var(--fail);
 }
 
-/* 1: the mark, the name, the pin, the model. */
+/* 1: the mark, the name, the pin. The name has the row to itself and two lines, always (so a card is the same height whatever
+   its name, and a rename never moves it): a name longer than two lines ends the second in "…", its whole text the link's
+   title and what assistive technology reads. Two lines hold a 40 to 70
+   character title on the narrowest card (340 px: about 33 characters a line). The mark and the pin sit on the first line. */
 .wc-who {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--s2);
   min-width: 0;
   padding: var(--s3) var(--s3) 0;
 }
+.wc-who > .station {
+  margin-top: calc((var(--lh-md) - 16px) / 2);
+}
+.wc-who > .ctl-pin {
+  margin-top: calc((var(--lh-md) - 24px) / 2);
+}
 .wc-name {
   flex: 1 1 auto;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   min-width: 0;
+  height: calc(2 * var(--lh-md));
   margin: 0;
   overflow: hidden;
   font-size: var(--t-md);
   font-weight: 600;
   line-height: var(--lh-md);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .wc-name a {
   color: var(--ink);
   text-decoration: none;
 }
-/* The whole card opens its session (WallCard openCard), so it takes a link's pointer and hovering it underlines the name. The
-   name is cut in the middle (ui/MidCut), its parts in an inline flex box a link's underline does not reach: the parts carry
-   it. */
+/* The whole card opens its session (WallCard openCard), so it takes a link's pointer and hovering it underlines the name. */
 .wc {
   cursor: pointer;
 }
-.wc:hover .wc-name a,
-.wc:hover .wc-name a .ui-midcut > span {
+.wc:hover .wc-name a {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-/* Row 1 gives way in this order: the model's name first, to 5 characters (the logo, a generic harness's name, the effort word and
-   bars never), then the session's name, cut in the middle (MidCut keeps its last 8); the chip's weight is a million times the
-   name's. The chip's minimum is its content's (min-width: auto), with the model's name counted at 5ch: it breaks anywhere and is
-   clamped to one line with "…", because a nowrap text's min-content is all of it, which would make the chip's minimum its whole
-   width (the automatic-minimum trap). */
-.wc-who > .chip {
-  flex: 0 1e6 auto;
-  min-width: auto;
-}
-.wc-who > .chip > .chip-name {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 1;
-  min-width: 5ch;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
 
-/* 2: separate lines, each ending inside the card and cut only within itself. The machine and the path: the path gives way
+/* 2: separate lines, each ending inside the card and cut only within itself. First the harness's logo, the model and its effort
+   (Chips ModelChip), as text in the card's own line, whole: the longest a harness reports today ("gemini-4-hydrogen-tiered
+   xhigh" and its bars, about 270 px) fits the narrowest card's 314 px; only a model id longer than the card ends in "…", its id
+   the title. Then the machine and the path: the path gives way
    first, cut from the front so its last folders stay; the machine name ends in "…" with its whole name in the title. The git
    line: the branch gives way first, cut in the middle (ui/MidCut) down to "…" and its last eight characters (a detached commit
    is never cut); then the worktree tag, its whole path in its title; git's facts and the lines changed last, ending in "…"
@@ -143,6 +139,9 @@
   font-size: var(--t-xs);
   line-height: var(--lh-xs);
   color: var(--muted);
+}
+.wc-where > .model {
+  justify-self: start;
 }
 .wc-where-line {
   display: flex;
