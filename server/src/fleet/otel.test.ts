@@ -99,4 +99,55 @@ describe('OpenTelemetry traces', () => {
     expect(view?.costUsd).toBeCloseTo(1.0045, 6);
     fleet.close();
   });
+
+  it('folds a retried request without response.id into its outer span when earlier attempts failed without tokens', async () => {
+    const fleet = new Fleet(new FleetDb(openDb(':memory:')), TEST_CONFIG, new Pricing({ 'model-x': { label: 'X', std: { input: 2, output: 10, cacheRead: 0.5, cacheWrite: 2.5, cacheWrite1h: 4 } } }), () => T0 + 2000);
+    const app = express().use('/api/fleet', createFleetRouter(fleet, { token: SECRET }));
+    const res = await request(app).post('/api/fleet/v1/traces').set(TOKEN_HEADER, SECRET).send(exportOf(
+      // Failed first attempt (no response.id, no tokens) and succeeded retry (no response.id, with cache_read) inside one outer span.
+      span('00f067aa0ba90402', '00f067aa0ba90401', [['gen_ai.operation.name', 'chat'], ['gen_ai.request.model', 'model-x'], ['error.type', 'RateLimitError']], true),
+      span('00f067aa0ba90403', '00f067aa0ba90401', [
+        ['gen_ai.operation.name', 'chat'], ['gen_ai.response.model', 'model-x'],
+        ['gen_ai.usage.input_tokens', 1200], ['gen_ai.usage.output_tokens', 40], ['gen_ai.usage.cache_read.input_tokens', 1000],
+      ]),
+      span('00f067aa0ba90401', null, [
+        ['gen_ai.operation.name', 'chat'], ['gen_ai.response.model', 'model-x'],
+        ['gen_ai.usage.input_tokens', 1200], ['gen_ai.usage.output_tokens', 40],
+      ]),
+    ));
+    expect(res.status).toBe(200);
+    const [view] = fleet.liveViews();
+    expect(view).toBeDefined();
+    // Priced once: 200 uncached × $2 + 1,000 cache reads × $0.50 + 40 × $10 per million = $0.0013; failed attempt stays a tokenless request row.
+    expect(view?.costUsd).toBeCloseTo(0.0013, 9);
+    const rows = fleet.rows(view!.id, {}).rows.filter((r) => r.kind === 'request');
+    expect(rows).toHaveLength(2);
+    expect(rows.find((r) => r.id === '00f067aa0ba90401')?.tokens).toEqual({ input: 200, output: 40, cacheRead: 1000, cacheWrite: 0 });
+    expect(rows.find((r) => r.id === '00f067aa0ba90402')?.tokens).toBeNull();
+    fleet.close();
+  });
+
+  it('prefers inner modern input_tokens/output_tokens over outer legacy prompt_tokens/completion_tokens when folding spans', async () => {
+    const fleet = new Fleet(new FleetDb(openDb(':memory:')), TEST_CONFIG, new Pricing({ 'model-x': { label: 'X', std: { input: 2, output: 10, cacheRead: 0.5, cacheWrite: 2.5, cacheWrite1h: 4 } } }), () => T0 + 2000);
+    const app = express().use('/api/fleet', createFleetRouter(fleet, { token: SECRET }));
+    const res = await request(app).post('/api/fleet/v1/traces').set(TOKEN_HEADER, SECRET).send(exportOf(
+      span('00f067aa0ba90502', '00f067aa0ba90501', [
+        ['gen_ai.operation.name', 'chat'], ['gen_ai.response.model', 'model-x'], ['gen_ai.response.id', 'resp-legacy'],
+        ['gen_ai.usage.input_tokens', 1200], ['gen_ai.usage.output_tokens', 50], ['gen_ai.usage.cache_read.input_tokens', 1000],
+      ]),
+      span('00f067aa0ba90501', null, [
+        ['gen_ai.operation.name', 'chat'], ['gen_ai.response.model', 'model-x'], ['gen_ai.response.id', 'resp-legacy'],
+        ['gen_ai.usage.prompt_tokens', 200], ['gen_ai.usage.completion_tokens', 40],
+      ]),
+    ));
+    expect(res.status).toBe(200);
+    const [view] = fleet.liveViews();
+    expect(view).toBeDefined();
+    const rows = fleet.rows(view!.id, {}).rows.filter((r) => r.kind === 'request');
+    expect(rows).toHaveLength(1);
+    // Inner's 1200 input (200 uncached + 1000 cached) and 50 output win over outer's legacy prompt_tokens/completion_tokens.
+    expect(rows[0]?.tokens).toEqual({ input: 200, output: 50, cacheRead: 1000, cacheWrite: 0 });
+    expect(view?.costUsd).toBeCloseTo(0.0014, 9);
+    fleet.close();
+  });
 });

@@ -210,7 +210,7 @@ secret from `~/.sitrep/codex-reporter.env`. Never mount the volume writable.
 
 Pi's sessions reach the dashboard through `pi-reporter`, a Pi extension that runs inside each `pi` process. It only
 observes: it never answers, types into, compacts or stops a session, and adds no tool, command or setting to Pi. A Pi
-session's panel reads "Answer in pi". What it reports is in `pi-reporter/README.md`.
+session's panel reads "Answer in Pi". What it reports is in `pi-reporter/README.md`.
 
 **Install** where Pi 1.6.1 or later runs: `--pi` in the [install line](#add-a-machine), or in the clone
 `npx tsx scripts/install.ts --pi` (a dry run), then the same with `--apply`. It checks `pi --version` first: no `pi` on
@@ -289,7 +289,7 @@ turn again under the same id, or none of it. When an `agy` is
 killed during a run, Antigravity records no end for that run, so its turn keeps none, and what that run left open (a
 command, a question, a subagent) does not read as running or asking when the conversation is opened again. A subagent cut
 off by its `agy` exiting or being killed reads aborted, then and after the conversation is opened again. A session's panel reads
-"Answer in antigravity"; one an app started with `agy acp` reads "Answer in the app that started it", since Antigravity
+"Answer in Antigravity"; one an app started with `agy acp` reads "Answer in the app that started it", since Antigravity
 does not record which app. The live feed shows each call's 300-character summary, as codex-reporter's does (a shorter
 command shows whole). Antigravity's step limit was never seen in any run.
 
@@ -484,7 +484,7 @@ attributes that GenAI instrumentations write:
   cannot tell a call sent again from a new one.
 - **A host that runs a reporter as well shows twice on Machines,** under the same name: once for the reporter, once for
   the app's traces.
-- **Don't name the service `claude` or `codex`:** the session is then taken for that harness's, and Machines lists that
+- **Don't name the service `claude`, `codex` or `antigravity`:** the session is then taken for that harness's, and Machines lists that
   harness's reporter on the app's host.
 - **Not shown:** the context window's fill (Tokens and Output/s read "—"), plan windows, and an agent's own agents,
   whose calls count in the session. A cache write is priced at the 5-minute rate.
@@ -681,6 +681,7 @@ already in the environment, such as one from the service's `server.env`, wins ov
 | `STUCK_AFTER_MS_HAIKU` | `180000` (3 minutes) | The same for Haiku |
 | `STUCK_AFTER_MS_FABLE` | `180000` (3 minutes) | The same for Fable |
 | `STUCK_AFTER_MS_OPENAI` | `180000` (3 minutes) | The same for OpenAI models (Codex) |
+| `STUCK_AFTER_MS_GEMINI` | `360000` (6 minutes) | The same for Gemini models |
 | `STUCK_AFTER_MS_OTHER` | `180000` (3 minutes) | The same for any other model |
 | `TZ` | the machine's | Node's own time zone setting: "today" in the cost figures starts at local midnight in this zone |
 
@@ -701,7 +702,7 @@ One file serves codex-reporter, opencode-reporter, antigravity-reporter and the 
 | `XDG_STATE_HOME` | `~/.local/state` | Where opencode-reporter looks for OpenCode's `opencode/service.json`. Set it only where OpenCode's state folder is somewhere else |
 
 Like Codex and Claude Code themselves, codex-reporter also follows `CODEX_HOME` (default `~/.codex`) to find Codex's
-session files, and both reporters follow `CLAUDE_CONFIG_DIR` (default `~/.claude`) for the machine id they share with
+session files, and these reporters follow `CLAUDE_CONFIG_DIR` (default `~/.claude`) for the machine id they share with
 the Claude plugin.
 
 ### Pi extension: `~/.sitrep/pi-reporter.env`

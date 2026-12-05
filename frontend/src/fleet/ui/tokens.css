@@ -79,6 +79,7 @@
   --haiku: #199e70;
   --fable: #d95926;
   --openai: #df6aa8;
+  --gemini: #2bb5c9;
   --other: #898781;
   /* Effort, low to max: a level's own colour; max runs through all five. */
   --eff-low: #f58b57;
@@ -120,6 +121,7 @@
   --haiku: #12895f;
   --fable: #eb6834;
   --openai: #b8407d;
+  --gemini: #128599;
   --other: #6b6a64;
   --eff-low: #d9601f;
   --eff-medium: #2f8f3a;

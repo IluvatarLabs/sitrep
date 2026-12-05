@@ -18,7 +18,7 @@ import { fmtPct, fmtSpan } from "../../format";
 import { planProgress, sessionElapsedSec, type SortKey } from "../../logic";
 import { pinnedFirst, type Pin } from "../../pins";
 import { stateOf } from "../../states";
-import type { SessionView } from "../../types";
+import type { MachineSpendView, SessionView } from "../../types";
 import { Station } from "../../ui/Station";
 import { useDetails } from "../../useDetails";
 import type { FleetPrefsApi } from "../../useGroupPrefs";
@@ -205,7 +205,7 @@ interface ListProps {
   prefs: FleetPrefsApi;
   pins: Pin[];
   onPin: (id: string, slot: number) => void;
-  spendOf: (machineId: string) => number | null;
+  spendOf: (machineId: string) => MachineSpendView | null;
 }
 
 export function FleetList({ shape, all, now, prefs, pins, onPin, spendOf }: ListProps) {

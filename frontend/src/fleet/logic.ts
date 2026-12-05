@@ -1,9 +1,9 @@
 // The console's arithmetic, pure: the Fleet's filters and sorts, plans, agent counts and the agent tree, totals and times,
 // model names, and one effort order for both harnesses.
-import { familyName as ruleName, MAIN_LOOP, modelIdName as ruleIdName, modelVersion, splitDetached, STATUS_FILTERS, type StatusFilter } from "../../../server/src/fleet/protocol";
+import { familyName, MAIN_LOOP, modelIdName, modelVersion, splitDetached, STATUS_FILTERS, type StatusFilter } from "../../../server/src/fleet/protocol";
 import { plural } from "./format";
 import { stateOf } from "./states";
-import type { AgentView, ModelFamily, Plan, PlanStep, PlanStepView, PlanView, SessionView } from "./types";
+import type { AgentView, Plan, PlanStep, PlanStepView, PlanView, SessionView } from "./types";
 
 /** The main loop's row in the agent tree: the key the server gives it. */
 export { MAIN_LOOP as ORCHESTRATOR_ROW };
@@ -256,44 +256,7 @@ export function effortRank(effort: string | null): number {
 
 // ---- a model's name: the one place every view takes it from ----------------------------------------------------------------
 
-/**
- * A Gemini model as Antigravity names it to a person, by the maker's own pattern: an id of exactly the form
- * `gemini-<version>-<word>` reads "Gemini <version> <Word>". It is what Antigravity's model picker shows for every id of that
- * shape (`agy acp`'s session `configOptions` "Model" values: `gemini-4-neon` "Gemini 4 Neon", `gemini-4-carbon` "Gemini 4
- * Carbon", `gemini-4-hydrogen` "Gemini 4 Hydrogen"; capture stage-b/p06-acp-init/acp.jsonl of the reworked reporter's build)
- * and how its changelog names the others ("Gemini 4 Argon", "Gemini 3.8 Flash"), so a model Antigravity adds is named the day
- * it appears. The ids are the ones antigravity-reporter reports once it takes the effort off (main.ts modelOf). The picker's
- * irregular names, which no rule makes, are listed (GEMINI_NAMES); any other shape (`gemini-4-hydrogen-tiered`, which
- * Antigravity names nowhere) is shown as itself, never an invented name.
- * This belongs in protocol.ts's familyName, which the server's History groups use too; until it moves there, History's model
- * groups are named here from the server's key (HistoryPage groupName).
- */
-const GEMINI_ID = /^gemini-(\d+(?:\.\d+)?)-([a-z]+)$/;
-const GEMINI_NAMES: ReadonlyMap<string, string> = new Map([
-  ["gemini-pro-orchestrator", "Orchestrator (Carbon)"],
-  ["gemini-pro-orchestrator-neon", "Orchestrator (Neon)"],
-  ["gemini-pro-orchestrator-argon", "Orchestrator (Argon)"],
-]);
-
-function geminiName(id: string): string | undefined {
-  const lower = id.toLowerCase();
-  const m = GEMINI_ID.exec(lower);
-  return m ? `Gemini ${m[1]!} ${m[2]!.charAt(0).toUpperCase()}${m[2]!.slice(1)}` : GEMINI_NAMES.get(lower);
-}
-
-/**
- * A model as its maker names it: a Gemini model as Antigravity names it (geminiName), else the contract's rule (protocol.ts
- * familyName: a Claude family and its version, "Opus 5.5"; a GPT id by Codex's rule, "GPT-5.6 Sol"); an id nobody names, as
- * itself.
- */
-export function familyName(family: ModelFamily, id: string | null): string {
-  return (id === null ? undefined : geminiName(id)) ?? ruleName(family, id);
-}
-
-/** A model named from its id alone (protocol modelIdName), Gemini's as familyName names them. */
-export const modelIdName = (id: string): string => geminiName(id) ?? ruleIdName(id);
-
-export { modelVersion };
+export { familyName, modelIdName, modelVersion };
 
 // ---- the agent table's sorts ----------------------------------------------------------------------------------------------
 

@@ -113,7 +113,7 @@ export const ERROR_MESSAGE = 17;
 export const KNOWN_TYPES: ReadonlySet<number> = new Set([PROMPT, 15, ERROR_MESSAGE, 23, 101, TOOL]);
 export const KNOWN_STATUSES: ReadonlySet<number> = new Set([1, 2, 3, 5, 6, 7, 8, 9]);
 export const KNOWN_REASONS: ReadonlySet<number> = new Set([1, 2, 4, 9]);
-const KNOWN_LINES: ReadonlySet<unknown> = new Set(['USER_INPUT', 'PLANNER_RESPONSE', 'CHECKPOINT', 'GENERIC', 'SYSTEM_MESSAGE']);
+const KNOWN_LINES: ReadonlySet<unknown> = new Set(['USER_INPUT', 'PLANNER_RESPONSE', 'CHECKPOINT', 'GENERIC', 'SYSTEM_MESSAGE', 'ERROR_MESSAGE']);
 /** Statuses: 1 pending, 2 running, 3 done, 6 cancelled, 7 error, 8 generating, 9 waiting on the person; 5 ends too. */
 export const RUNNING = 2;
 export const DONE = 3;
@@ -342,8 +342,9 @@ const processes = new Map<number, { started: number | null; surface: string }>()
 /**
  * The conversations each running `agy` holds open, by the folder `brain/<id>` it watches: on macOS by `lsof`, which lists the
  * handle `agy` keeps on the folder; on Linux from `/proc`, by each `agy` process's inotify watches, matched to the folders by
- * device and inode. Throws when they cannot be read now (lsof's exit 1 with no output is no process holding
- * anything; on Linux a process gone or another user's is passed over, and one of this user's whose handles cannot be read throws).
+ * device and inode. Throws when they cannot be read now (lsof's exit 1 with no output is no process holding anything; on Linux
+ * a process gone, exiting/zombie, another user's, or an individual transient EACCES while another `agy` process remains
+ * readable is passed over).
  */
 export async function readHeld(): Promise<Map<string, Holder>> {
   const held = new Map<string, Holder>();
@@ -393,16 +394,37 @@ function watched(): [string, number][] {
     if (st) ids.set(st.ino.toString(16), id);
   }
   const out: [string, number][] = [];
+  const myUid = process.getuid?.();
+  let readableAgy = 0;
+  let blocked: { pid: string; code: string } | null = null;
   for (const p of fs.readdirSync('/proc')) {
     if (!/^\d+$/.test(p) || safe(() => fs.readFileSync(`/proc/${p}/comm`, 'utf8').trim()) !== 'agy') continue;
     let fds: string[];
     try {
       fds = fs.readdirSync(`/proc/${p}/fd`);
     } catch (err) {
-      // A process gone since the list, or another user's, is passed over; one of this user's that cannot be read fails the scan.
-      if (safe(() => fs.statSync(`/proc/${p}`).uid) !== process.getuid?.()) continue;
-      throw new Error(`/proc/${p}/fd: ${(err as NodeJS.ErrnoException).code ?? (err as Error).message}`);
+      const code = (err as NodeJS.ErrnoException).code ?? (err as Error).message;
+      if (code === 'ENOENT' || code === 'ESRCH') continue;
+      // A process gone since the list or another user's is passed over.
+      if (safe(() => fs.statSync(`/proc/${p}`).uid) !== myUid) continue;
+      if (code === 'EACCES') {
+        // An exiting or zombie agy process is passed over; a live one is recorded and skipped only when another agy PID is readable.
+        let state = '';
+        try {
+          const stat = fs.readFileSync(`/proc/${p}/stat`, 'utf8');
+          const close = stat.lastIndexOf(')');
+          state = close >= 0 ? (stat[close + 2] ?? '') : '';
+        } catch (statErr) {
+          const statCode = (statErr as NodeJS.ErrnoException).code;
+          if (statCode === 'ENOENT' || statCode === 'ESRCH') continue;
+        }
+        if (state === 'Z' || state === 'X' || state === 'x') continue;
+        blocked ??= { pid: p, code };
+        continue;
+      }
+      throw new Error(`/proc/${p}/fd: ${code}`);
     }
+    readableAgy++;
     for (const fd of fds) {
       if (safe(() => fs.readlinkSync(`/proc/${p}/fd/${fd}`)) !== 'anon_inode:inotify') continue;
       for (const m of (safe(() => fs.readFileSync(`/proc/${p}/fdinfo/${fd}`, 'utf8')) ?? '').matchAll(/^inotify wd:\S+ ino:([0-9a-f]+) sdev:([0-9a-f]+)/gm)) {
@@ -410,6 +432,9 @@ function watched(): [string, number][] {
         if (id) out.push([id, Number(p)]);
       }
     }
+  }
+  if (blocked && readableAgy === 0) {
+    throw new Error(`/proc/${blocked.pid}/fd: ${blocked.code}`);
   }
   return out;
 }

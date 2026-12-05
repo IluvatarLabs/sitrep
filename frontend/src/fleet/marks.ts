@@ -7,7 +7,7 @@ import type { ProviderName } from "./types";
  * The harnesses beyond Claude and Codex with a mark of their own, by the provider name their reporter sends (`<name>-reporter`)
  * or, for an app that sends traces, the name the server makes of its `service.name` (server otel.ts).
  */
-export const MARKED_HARNESSES = ["antigravity", "hermes", "opencode", "pi", "github-copilot", "goose", "qwen-code"] as const;
+export const MARKED_HARNESSES = ["antigravity", "hermes", "opencode", "pi", "github-copilot", "copilot-chat", "goose", "qwen-code"] as const;
 export type MarkedHarness = (typeof MARKED_HARNESSES)[number];
 
 const MARKED: ReadonlySet<string> = new Set(MARKED_HARNESSES);

@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { CAPTURE_LEVELS, MACHINE_HEADER, TOKEN_HEADER, VIEW_GATED, type ReporterName, type StateBody } from '../server/src/fleet/protocol.ts';
+import { CAPTURE_LEVELS, MACHINE_HEADER, reporterOf, TOKEN_HEADER, VIEW_GATED, type StateBody } from '../server/src/fleet/protocol.ts';
 import {
   AGY_FLOOR,
   ANTIGRAVITY_LEFT_FILES,
@@ -302,7 +302,7 @@ async function main(): Promise<number> {
     if (running(ANTIGRAVITY_REPORTER)) ok('antigravity-reporter running');
     else bad('antigravity-reporter not running', `${restart(ANTIGRAVITY_REPORTER)}; logs: ${logs(ANTIGRAVITY_REPORTER)}`);
     const problemLine = lastProblem(ANTIGRAVITY_REPORTER);
-    if (problemLine) notYet(`antigravity-reporter logged: ${problemLine.replace('antigravity-reporter: problem: ', '')}`, `read its log: ${logs(ANTIGRAVITY_REPORTER)}`);
+    if (problemLine) bad(`antigravity-reporter logged: ${problemLine.replace('antigravity-reporter: problem: ', '')}`, `read its log: ${logs(ANTIGRAVITY_REPORTER)}`);
   }
   // What a 0.5.3 reporter left: its hook spool kept text, and its config holds the admin secret, read by nothing now. Installing
   // the reporter again (which carries that config's server and secret over), or removing it, clears them.
@@ -445,19 +445,20 @@ async function checkServer(url: string, senders: Sender[], machineId: string | n
   // which runs `claude plugin update` and restarts codex-reporter (install.ts); Claude Code sessions then take it once restarted,
   // as that command itself asks ("Restart to apply changes").
   const updateCommand = 'git pull --ff-only && npm ci && npm run build && npx tsx scripts/install.ts --apply';
-  const update = { claude: `${updateCommand}, then restart (resume) open Claude Code sessions`, codex: updateCommand };
-  for (const provider of ['claude', 'codex'] as const) {
+  const update = { claude: `${updateCommand}, then restart (resume) open Claude Code sessions`, codex: updateCommand, antigravity: updateCommand };
+  for (const provider of ['claude', 'codex', 'antigravity'] as const) {
     const r = row.reporters[provider];
-    if (r === null) continue;
-    const name: ReporterName = `${provider}-reporter`;
+    if (!r) continue;
+    const name = reporterOf(provider);
     const range = state.server.reporterSupport[name];
+    const span = range ? `${range.min} to ${range.max}` : 'the supported range';
     const seen = `${name} ${r.version}`;
     // As Machines shows it: a version no live session reports is muted, never a problem.
     if (!r.live) skip(`${seen}, last reported`);
-    else if (r.compat === 'outdated') bad(`${seen} is older than the server reads (${range.min} to ${range.max})`, update[provider]);
-    else if (r.compat === 'newer') bad(`${seen} is newer than the server reads (${range.min} to ${range.max})`, 'upgrade the server first: docs/OPERATIONS.md#upgrade');
+    else if (r.compat === 'outdated') bad(`${seen} is older than the server reads (${span})`, update[provider]);
+    else if (r.compat === 'newer') bad(`${seen} is newer than the server reads (${span})`, 'upgrade the server first: docs/OPERATIONS.md#upgrade');
     else if (r.compat === 'ok') ok(`${seen} fits the server`);
-    else skip(`${seen}: the server cannot place it in ${range.min} to ${range.max}`);
+    else skip(`${seen}: the server cannot place it in ${span}`);
   }
 }
 

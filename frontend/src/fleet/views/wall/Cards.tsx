@@ -2,6 +2,7 @@
 // every group so they line up; a pinned card keeps its slot.
 import type { CSSProperties } from "react";
 import { inSlots, type Pin } from "../../pins";
+import type { MachineSpendView } from "../../types";
 import type { FleetPrefsApi } from "../../useGroupPrefs";
 import { useWallColumns } from "../../useWallColumns";
 import { Groups } from "../now/controls";
@@ -15,7 +16,7 @@ interface CardsProps {
   prefs: FleetPrefsApi;
   pins: Pin[];
   onPin: (id: string, slot: number) => void;
-  spendOf: (machineId: string) => number | null;
+  spendOf: (machineId: string) => MachineSpendView | null;
   labels: ReadonlyMap<string, string>;
 }
 

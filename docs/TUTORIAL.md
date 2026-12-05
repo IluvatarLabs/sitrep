@@ -116,10 +116,10 @@ view stays where you left it until you press Fit.
 
 **The sidebar** opens with four links: Fleet, History, Plans and Machines. Under Machines is every machine with live
 sessions, with its projects and sessions. Press a machine to narrow the page you are on to its sessions; press it again,
-or **× Show all machines**, to show them all. **Details**, at the foot, is off by default. On, it adds a second line to
-each sidebar row (model with its effort word and bars, plan progress, agents running) over its context bar, and a line
-and a small chart to each card. Each List row gets its parts: who it delegates to, notes, messages, shared files and
-tool calls, and the next step.
+or **× Show all machines**, to show them all. **Details**, at the foot, is off by default. On, it adds two lines to
+each sidebar row (the model with its effort word and bars on the second, and the context bar, plan progress and agents
+running on the third), and a line and a small chart to each card. Each List row gets its parts: who it delegates to,
+notes, messages, shared files and tool calls, and the next step.
 
 **Activity**, on the right, lists what happened across the fleet, newest first; on a session's page, that session's
 own. The top bar's Activity button shows or hides it.
@@ -153,7 +153,7 @@ a session waits, its others read "Queued".
 
 Claude Code sessions can be answered, Codex sessions in Codex's managed daemon, and OpenCode's permissions and
 questions. Others read "Answer in its terminal", "Answer in the Codex app", or, for an Antigravity session, "Answer in
-antigravity" ("Answer in the app that started it" for one an app started with `agy acp`)
+Antigravity" ("Answer in the app that started it" for one an app started with `agy acp`)
 ([How answering works](HOW-IT-WORKS.md#answering)).
 
 **To send a message,** use the box at the foot of a session's page: type, and press Enter (Shift+Enter starts a new

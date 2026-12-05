@@ -29,7 +29,7 @@ Pi's rules are cited in `src/index.ts` (pi 1.6.1).
 | `git`, `files` | read in Pi's folder every 10 s, files counted from the commit at the extension's start |
 | `events` | file edits, compactions, a dialog's wait, a run that ended in error (Pi's first error line) |
 | `rows` (the record) | a turn per Pi run, a request per model response, a call per tool call with its outcome and exit code; text only at `full` capture, redacted on the machine |
-| `respond` | `off`, limit `observe-only`: the panel reads "Answer in pi" |
+| `respond` | `off`, limit `observe-only`: the panel reads "Answer in Pi" |
 | everything else | unknown or empty: cost (the server prices the usage), plan windows, plan, skills, agents |
 
 ## Configuration

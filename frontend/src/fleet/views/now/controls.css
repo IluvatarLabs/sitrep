@@ -177,7 +177,7 @@
 .ctl-group-meta .is-oneline .pw-pct {
   margin-right: var(--s1);
 }
-.ctl-group-meta .is-oneline .pw-provider > svg.i.logo {
+.ctl-group-meta .is-oneline .pw-provider > svg.i {
   vertical-align: text-bottom;
 }
 

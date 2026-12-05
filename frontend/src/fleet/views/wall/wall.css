@@ -131,6 +131,7 @@
    relations, muted, on one line that ends in "…" (lines.css). */
 .wc-where {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-auto-rows: 20px;
   align-content: start;
   align-items: center;

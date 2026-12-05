@@ -7,7 +7,7 @@
 // bar and closes it again (Today; each machine's spend and plan windows are on its group's header), open or closed as this browser last
 // left it. Where the row is too narrow, the figures go under the chips as one line; the chips never break.
 import { useState } from "react";
-import { fmtUsd, plural } from "../../format";
+import { COST_PARTIAL_WHY, fmtCost, plural } from "../../format";
 import { limitFigure, limitLevel, limitWords, staleWords } from "../../limits";
 import type { StatusFilter } from "../../logic";
 import { providerInfo } from "../../provider";
@@ -69,13 +69,22 @@ interface StateBarProps {
 export function SpendToday({ kpis, picked }: { kpis: Kpis | null; picked: readonly MachineView[] | null }) {
   const unpriced = picked ? 0 : (kpis?.unpricedSessions ?? 0);
   const rows = picked && kpis ? kpis.costTodayByMachine.filter((r) => picked.some((m) => m.id === r.machineId)) : null;
-  // A picked word that names no machine has no spend to show: unknown, not $0.00.
-  const spend = !kpis || picked?.length === 0 ? null : rows ? (rows.some((r) => r.unpriced) ? null : rows.reduce((sum, r) => sum + r.costUsd, 0)) : kpis.costToday;
+  const sum = rows ? rows.reduce((n, r) => n + r.costUsd, 0) : null;
+  const rowUnpriced = rows ? rows.some((r) => r.unpriced) : false;
+  // A picked word that names no machine has no spend to show: unknown, not $0.00; unpriced usage with no priced spend is unknown too.
+  const spend = !kpis || picked?.length === 0 ? null : sum !== null ? (sum === 0 && rowUnpriced ? null : sum) : kpis.costToday;
+  const partial = spend !== null && rowUnpriced;
+  const title =
+    unpriced > 0
+      ? `Leaves out ${plural(unpriced, "session")} with no price`
+      : picked
+        ? dotsText(["The picked machine, since midnight on the server", partial ? COST_PARTIAL_WHY : null])
+        : "Every machine, since midnight on the server";
   return (
     <>
-      <span title={unpriced > 0 ? `Leaves out ${plural(unpriced, "session")} with no price` : picked ? "The picked machine, since midnight on the server" : "Every machine, since midnight on the server"}>
+      <span title={title}>
         {/* The figure in its own box, unstyled here: the wall view sets it in ink at 600 (display.css .sb-spend). */}
-        <span className="sb-spend">{spend !== null ? fmtUsd(spend) : <Unknown reason={!kpis ? "Not reported yet" : picked?.length === 0 ? "No machine matches" : "No price for some models on this machine"} />}</span> est. today
+        <span className="sb-spend">{spend !== null ? fmtCost(spend, partial) : <Unknown reason={!kpis ? "Not reported yet" : picked?.length === 0 ? "No machine matches" : "No price for some models on this machine"} />}</span> est. today
       </span>
       {unpriced > 0 ? <span className="sb-unpriced">{`${unpriced} not priced`}</span> : null}
     </>

@@ -33,7 +33,7 @@ import { capture, env, serverUrl, token } from '../../codex-reporter/src/config.
 import { pollRepo, type GitHeld } from '../../codex-reporter/src/git.js';
 import { readMachine } from '../../codex-reporter/src/machine.js';
 import { LIVE_WINDOW_MS } from '../../codex-reporter/src/mapping.js';
-import { activityText, clip, clipFreeText, displayName, excerpt, promptName, rawOf, shortName, summarizeCall, type QueuedRow } from '../../codex-reporter/src/report.js';
+import { activityText, clip, clipFreeText, displayName, excerpt, joinRaw, promptName, rawOf, rawText, shortName, summarizeCall, type QueuedRow } from '../../codex-reporter/src/report.js';
 import { loadSaved } from '../../codex-reporter/src/saved.js';
 import { JsonlTail } from '../../codex-reporter/src/spool.js';
 import { Transport } from '../../codex-reporter/src/transport.js';
@@ -89,7 +89,7 @@ const FAILED = 1;
 const USER_CANCELLED = 2;
 const COMPACTION_ENDED = 9;
 const ENDS: Readonly<Record<number, TurnEnd>> = { 4: 'answer', [COMPACTION_ENDED]: 'answer', [USER_CANCELLED]: 'aborted', [FAILED]: 'error' };
-/** The model a compaction's tokens are counted under: Antigravity records none, so the server marks the cost partial. */
+/** The model tokens are counted under when Antigravity records none (e.g. a compaction without prompt-cache hits): the server marks the cost partial. */
 const UNKNOWN_MODEL = 'unknown';
 const NO_CONTEXT: ContextFill = { tokens: null, window: null, percent: null };
 /** The live activity feed, on unless turned off, as for every reporter (codex-reporter main.ts). */
@@ -218,23 +218,26 @@ interface Loop {
   failures: number;
   blowouts: number;
   plan: PlanStep[] | null;
-  /** Its first prompt (the session's name when it has no title) and its newest answer (a subagent's reply). */
-  prompt: string | null;
-  answer: string | null;
+  /** Cached clipped and redacted prompt name (main loop), prompt excerpt (subagent), and newest answer excerpt (subagent). */
+  promptName: string | null;
+  promptExcerpt: string | null;
+  answerExcerpt: string | null;
   /** The live feed's entries while someone watches this loop. */
   activity: ActivityEntry[];
   /**
-   * The main loop's turns sent (each one's key, its row as last queued, the execution that ended it, its prompts); what each turn
-   * seen is, decided once (settle); whether each prompt after a turn no execution ended opens a turn of its own, decided once
-   * (turnsOf); and its prompts and requests read, held until their turn is sent or dropped.
+   * The main loop's turns sent (each one's key, its row as last queued, the execution that ended it, its bounded prompt at full
+   * capture); what each turn seen is, decided once (settle); whether each prompt after a turn no execution ended opens a turn of
+   * its own, decided once (turnsOf); and its prompts and requests read, held until their turn is sent or dropped.
    */
-  turns: { key: string; row: QueuedRow; exec: number | null; prompts: string[] }[];
+  turns: { key: string; row: QueuedRow; exec: number | null; prompt: string | undefined }[];
   fates: Map<string, 'history' | 'due' | 'sent'>;
   opens: Map<string, boolean>;
   lines: ({ id: string; step: number; created: number | null } & ({ kind: 'prompt'; content: string } | { kind: 'request'; row: QueuedRow }))[];
-  /** What settle() last settled (none since the database was read), so an unchanged loop costs nothing, and the newest execution it took. */
+  /** What settle() last settled (none since the database was read), so an unchanged loop costs nothing, and the newest execution signature it took. */
   settled: string;
-  newest: number;
+  newestKey: string;
+  /** The holder start time last observed for this loop, so a process start or exit marks its session dirty. */
+  lastHeldSince: number | null | undefined;
 }
 
 const newLoop = (id: string, summary: Summary | null): Loop => ({
@@ -263,15 +266,17 @@ const newLoop = (id: string, summary: Summary | null): Loop => ({
   failures: 0,
   blowouts: 0,
   plan: null,
-  prompt: null,
-  answer: null,
+  promptName: null,
+  promptExcerpt: null,
+  answerExcerpt: null,
   activity: [],
   turns: [],
   fates: new Map(),
   opens: new Map(),
   lines: [],
   settled: '',
-  newest: -1,
+  newestKey: '',
+  lastHeldSince: undefined,
 });
 
 const lastEnd = (l: Loop): number => l.execs.reduce((m, e) => Math.max(m, e.last), -1);
@@ -316,10 +321,11 @@ interface Session extends GitHeld {
   loops: Map<string, Loop>;
   holder: Holder;
   done: boolean;
+  dirty: boolean;
   transport: Transport;
   sent: string | null;
   gitAt: number;
-  /** Each subagent's task, by its conversation, from the call that started it. */
+  /** Each subagent's task excerpt (already clipped and redacted), by its conversation, from the call that started it. */
   tasks: Map<string, string>;
 }
 
@@ -339,11 +345,17 @@ function heldSince(s: Session, l: Loop): number | null {
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 const agentOf = (s: Session, l: Loop) => (l.id === s.id ? null : clip(l.id, LIMITS.id));
 /** An event, its text clipped and redacted as codex-reporter's are (mapping.ts `event`). */
-const event = (s: Session, e: ActivityEvent) => s.transport.push([{ ...e, text: clip(e.text.replace(/\s+/g, ' ').trim(), LIMITS.text) }]);
+const event = (s: Session, e: ActivityEvent) => {
+  s.transport.push([{ ...e, text: clip(e.text.replace(/\s+/g, ' ').trim(), LIMITS.text) }]);
+  s.dirty = true;
+};
 /** A call's detail once its row is done with: its texts dropped, so a long session does not hold every input it ever had. */
 const lean = (d: ToolDetail): ToolDetail => ({ ...d, input: '', output: null, error: null });
 const queue = (s: Session, r: QueuedRow[]) => {
-  if (capture !== 'off' && r.length) s.transport.pushRows(r);
+  if (capture !== 'off' && r.length) {
+    s.transport.pushRows(r);
+    s.dirty = true;
+  }
 };
 
 /** The live feed (opencode-reporter fleet.ts `entry`): entries kept only while the last reply's `watch` lists the loop. */
@@ -374,11 +386,38 @@ function planOf(args: Record<string, unknown>): PlanStep[] | null {
 
 /** Reads a loop's new transcript lines into its numbers and its record (turns, requests, compactions); the bytes read. */
 function readTranscript(s: Session, l: Loop, db: Db, now: number, budget: number): number {
+  const st = safe(() => fs.statSync(l.tail.path));
+  if (!st) {
+    if (!l.caughtUp) {
+      l.caughtUp = true;
+      s.dirty = true;
+    }
+    return 0;
+  }
+  if (l.tail.ino !== null && st.ino === l.tail.ino) {
+    if (st.size === l.tail.offset) {
+      if (!l.caughtUp) {
+        l.caughtUp = true;
+        s.dirty = true;
+      }
+      return 0;
+    }
+    if (budget <= 0 && st.size > l.tail.offset) {
+      if (l.caughtUp) {
+        l.caughtUp = false;
+        s.dirty = true;
+      }
+      return 0;
+    }
+  }
   const before = l.tail.offset;
   const lines = l.tail.read(budget).map((x) => entry(x.text, x.at));
-  l.caughtUp = l.tail.caughtUp();
+  const caughtUp = l.tail.caughtUp();
+  if (caughtUp !== l.caughtUp || l.tail.offset !== before || lines.length > 0) s.dirty = true;
+  l.caughtUp = caughtUp;
   const agentId = agentOf(s, l);
   const out: QueuedRow[] = [];
+  let lastAnswer: string | null = null;
   for (const e of lines) {
     if (typeof e === 'string') problem(`line:${l.id}:${e}`, `conversation ${l.id}'s transcript has ${e}: it is not counted`);
     if (e === null || typeof e === 'string') continue;
@@ -397,14 +436,20 @@ function readTranscript(s: Session, l: Loop, db: Db, now: number, budget: number
     l.lastActivity = Math.max(l.lastActivity ?? 0, t1 ?? t0);
     const id = `${l.id}:${String(e.at)}`;
     if (e.kind === 'prompt') {
-      l.prompt ??= e.content;
-      if (agentId === null) l.lines.push({ kind: 'prompt', id, step: e.step, created: e.created, content: e.content });
+      if (agentId === null) {
+        l.promptName ??= promptName(e.content, 80);
+        l.lines.push({ kind: 'prompt', id, step: e.step, created: e.created, content: capture === 'full' ? rawText(e.content) : '' });
+      } else {
+        l.promptExcerpt ??= excerpt(e.content);
+      }
       continue;
     }
     const { model, effort } = e.kind === 'response' ? modelOf(e.model) : { model: null, effort: null };
     if (model) [l.model, l.effort] = [model, effort];
+    // A compaction that hits the prompt cache runs on the loop's active model; without cache hits or a known model it stays unknown.
+    const attributed = model ?? (e.kind === 'compaction' && e.tokens && e.tokens.cacheRead > 0 ? l.model : null);
     if (e.tokens) {
-      const counted = model ?? UNKNOWN_MODEL;
+      const counted = attributed ?? UNKNOWN_MODEL;
       const tier = e.tokens.input + e.tokens.cacheRead > longLine(counted) ? 'long' : 'std';
       const key = `${counted}\u0000${tier}`;
       const u = l.usage.get(key) ?? { model: clip(counted, 120), tier, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 } };
@@ -430,15 +475,16 @@ function readTranscript(s: Session, l: Loop, db: Db, now: number, budget: number
       }
     }
     if (e.kind === 'response' && e.content.trim()) {
-      l.answer = e.content;
+      if (agentId !== null) lastAnswer = e.content;
       if (live) feed(s, l, { at: t0, kind: 'text', text: activityText(e.content) });
     }
     // A subagent's request row goes when its line is live; the main loop's lines wait for their turn (settle).
     if (agentId !== null && !live) continue;
-    const row: QueuedRow = { id, kind: 'request', agentId, t0, t1, model: model && clip(model, 120), effort, tokens: e.tokens && { ...e.tokens, cacheWrite: 0 }, stop: null, ...rawOf(capture, { message: e.content, thinking: e.thinking }) };
+    const row: QueuedRow = { id, kind: 'request', agentId, t0, t1, model: attributed && clip(attributed, 120), effort, tokens: e.tokens && { ...e.tokens, cacheWrite: 0 }, stop: null, ...rawOf(capture, { message: e.content, thinking: e.thinking }) };
     if (agentId !== null) out.push(row);
     else l.lines.push({ kind: 'request', id, step: e.step, created: e.created, row });
   }
+  if (lastAnswer !== null) l.answerExcerpt = excerpt(lastAnswer);
   queue(s, out);
   return Math.max(0, l.tail.offset - before);
 }
@@ -505,6 +551,20 @@ function readDb(s: Session, l: Loop, db: Db, now: number): boolean {
   l.steps = read.steps;
   l.execs = read.execs;
   l.settled = '';
+  s.dirty = true;
+  // Drop stale tool and handled entries for steps removed or replaced by a rewind.
+  const stepByIdx = new Map<number, Step>();
+  for (const step of l.steps) stepByIdx.set(step.idx, step);
+  for (const idx of l.tools.keys()) {
+    const step = stepByIdx.get(idx);
+    const prev = l.handled.get(idx);
+    if (!step || step.type !== TOOL || (prev !== undefined && !prev.endsWith(`:${step.born}`))) l.tools.delete(idx);
+  }
+  for (const idx of l.handled.keys()) {
+    const step = stepByIdx.get(idx);
+    const prev = l.handled.get(idx)!;
+    if (!step || !prev.startsWith(`${String(step.type)}:`) || !prev.endsWith(`:${step.born}`)) l.handled.delete(idx);
+  }
   const since = now - LIVE_WINDOW_MS;
   const agentId = agentOf(s, l);
   // A step is handled once its reads succeed; one that failed is read again on the next pass, the stamp kept old until then.
@@ -599,17 +659,26 @@ function settle(s: Session, l: Loop, db: Db, now: number, ending = false): void 
   const since = now - LIVE_WINDOW_MS;
   const agentId = agentOf(s, l);
   const newest = l.execs.at(-1);
-  if (newest && newest.idx !== l.newest) {
-    l.newest = newest.idx;
+  const lastStepBorn = newest ? (l.steps.find((x) => x.idx === newest.last)?.born ?? '') : '';
+  const newestKey = newest ? `${String(newest.idx)}:${String(newest.last)}:${String(newest.reason)}:${lastStepBorn}` : '';
+  if (!newest) l.newestKey = '';
+  else if (newestKey !== l.newestKey) {
+    l.newestKey = newestKey;
     l.endedAt = endOf(l, db, newest, now);
     l.lastActivity = Math.max(l.lastActivity ?? 0, l.endedAt);
-    if (agentId === null && newest.reason === FAILED && l.endedAt >= since)
-      event(s, { id: `${s.id}:main:fail:${String(newest.idx)}`, t: l.endedAt, kind: 'fail', agentId: null, text: 'turn ended with an error', data: { category: 'error' } });
+    s.dirty = true;
+    if (agentId === null && newest.reason === FAILED && l.endedAt >= since) {
+      const failId = lastStepBorn ? `${String(newest.idx)}:${String(newest.last)}:${lastStepBorn}` : `${String(newest.idx)}:${String(newest.last)}`;
+      event(s, { id: `${s.id}:main:fail:${failId}`, t: l.endedAt, kind: 'fail', agentId: null, text: 'turn ended with an error', data: { category: 'error' } });
+    }
   }
   l.checkpoints = l.checkpoints.filter((c) => {
     const manual = l.execs.some((e) => e.last === c.step && e.reason === COMPACTION_ENDED);
     if (!manual && !l.steps.some((x) => x.idx > c.step)) return true;
-    if (!manual) l.blowouts++;
+    if (!manual) {
+      l.blowouts++;
+      s.dirty = true;
+    }
     if (c.at >= since)
       event(s, { id: `${s.id}:${l.id}:compact:${String(c.step)}`, t: c.at, kind: manual ? 'compact' : 'blow', agentId, text: manual ? 'manual compaction' : `context compacted (#${String(l.blowouts)})`, data: manual ? { trigger: 'manual' } : { kind: 'auto-compact', tokensBefore: null, tokensAfter: null } });
     return false;
@@ -643,11 +712,13 @@ function settle(s: Session, l: Loop, db: Db, now: number, ending = false): void 
       else if (own === null) l.stamp = '';
       return !own;
     }
-    if (fate === 'due') l.turns = [...l.turns, { key: sp.key, row: { id: h.id, kind: 'turn' as const, agentId, t0: x.t ?? h.created ?? now, t1: null, end: null }, exec: null, prompts: [] }].slice(-TURNS_KEPT);
+    if (fate === 'due') l.turns = [...l.turns, { key: sp.key, row: { id: h.id, kind: 'turn' as const, agentId, t0: x.t ?? h.created ?? now, t1: null, end: null }, exec: null, prompt: undefined }].slice(-TURNS_KEPT);
     l.fates.set(sp.key, 'sent');
     const turn = l.turns.find((t) => t.key === sp.key);
-    turn?.prompts.push(h.content);
-    if (turn) out.push((turn.row = { ...turn.row, ...rawOf(capture, { prompt: turn.prompts.join('\n\n') }) }));
+    if (turn) {
+      if (capture === 'full' && h.content) turn.prompt = joinRaw(turn.prompt, h.content);
+      out.push((turn.row = { ...turn.row, ...rawOf(capture, { prompt: turn.prompt }) }));
+    }
     return false;
   });
   for (const sp of new Set(of.values())) {
@@ -681,13 +752,27 @@ function sendCalls(s: Session, l: Loop, db: Db, of: Map<number, Span>, ending: b
     if (!open && !full?.tool && !ending) continue;
     const detail = full?.tool ?? t.detail;
     const task = detail.child && safe(() => JSON.parse(detail.input) as Record<string, unknown>)?.Prompt;
-    if (detail.child && typeof task === 'string') s.tasks.set(detail.child, task);
+    if (detail.child && typeof task === 'string') {
+      const next = excerpt(task);
+      if (next && s.tasks.get(detail.child) !== next) {
+        s.tasks.set(detail.child, next);
+        s.dirty = true;
+      }
+    }
     const row = toolRow(s, l, detail, open ? RUNNING : t.status, idx);
     [t.sent, t.detail] = [true, lean(detail)];
-    if (row.outcome === 'failed') l.failures++;
-    else if (row.outcome === 'ok') l.failures = 0;
+    if (row.outcome === 'failed') {
+      l.failures++;
+      s.dirty = true;
+    } else if (row.outcome === 'ok' && l.failures !== 0) {
+      l.failures = 0;
+      s.dirty = true;
+    }
     const entry = l.activity.find((x) => x.id === detail.callId);
-    if (entry) Object.assign(entry, { done: true }, row.outcome === 'failed' || row.outcome === 'denied' ? { failed: true } : {}, row.exit !== null ? { exitCode: row.exit } : {});
+    if (entry) {
+      Object.assign(entry, { done: true }, row.outcome === 'failed' || row.outcome === 'denied' ? { failed: true } : {}, row.exit !== null ? { exitCode: row.exit } : {});
+      s.dirty = true;
+    }
     out.push(row);
   }
   queue(s, out);
@@ -748,8 +833,8 @@ function agentReport(s: Session, l: Loop): AgentReport {
     blowouts: l.blowouts,
     toolFailures: l.failures,
     failure: null,
-    promptExcerpt: excerpt(s.tasks.get(l.id)),
-    answerExcerpt: l.answer ? excerpt(l.answer) : null,
+    promptExcerpt: s.tasks.get(l.id) || l.promptExcerpt || '',
+    answerExcerpt: l.answerExcerpt,
     ...(l.activity.length ? { activity: l.activity.map((e) => ({ ...e })) } : {}),
     lastActivityAt: l.lastActivity,
     toolOpen: status === 'running' && toolOpen(l, heldSince(s, l)),
@@ -782,7 +867,7 @@ function buildReport(s: Session, now: number): Report | null {
     machine,
     session: {
       id: s.id,
-      name: displayName(s.id, shortName(root.summary?.title, 80) || promptName(root.prompt, 80) || null, s),
+      name: displayName(s.id, shortName(root.summary?.title, 80) || root.promptName || null, s),
       status: s.done ? 'done' : running ? 'running' : 'waiting',
       waitReason: s.done || running || onBackground ? null : ask ? (ask.tool === 'ask_question' ? 'input' : 'permission') : 'idle',
       waitNote: ask && ask.note,
@@ -821,9 +906,11 @@ function buildReport(s: Session, now: number): Report | null {
 
 /** Posts a session's report when due: a live one when it changed or for the heartbeat; a final one until the server took it and its rows. */
 async function send(s: Session, now: number): Promise<void> {
+  if (s.transport.inFlight || (!s.dirty && !s.done && s.sent !== null && !s.transport.ready(now, false))) return;
   const report = buildReport(s, now);
   if (!report) {
     if (s.done) sessions.delete(s.id);
+    s.dirty = false;
     return;
   }
   const body = JSON.stringify({ ...report, sentAt: 0 });
@@ -836,8 +923,13 @@ async function send(s: Session, now: number): Promise<void> {
     }
     return;
   }
-  if (!s.transport.ready(now, changed)) return;
+  if (!s.transport.ready(now, changed)) {
+    if (!changed) s.dirty = false;
+    return;
+  }
+  s.dirty = false;
   if ((await s.transport.send((events) => ({ ...report, events }), now)) !== 'later') s.sent = body;
+  else if (changed) s.dirty = true;
 }
 
 /** The root of a conversation, by the summaries' parent links. */
@@ -849,6 +941,27 @@ function rootOf(id: string, summaries: Map<string, Summary>): string {
     cur = p;
   }
   return cur;
+}
+
+/** Root and children indices built once per summaries snapshot, so ticks do not re-scan every summary per session. */
+let indexedSummaries: Map<string, Summary> | null = null;
+let rootById = new Map<string, string>();
+let childrenByRoot = new Map<string, [string, Summary][]>();
+function indexSummaries(summaries: Map<string, Summary>): void {
+  if (summaries === indexedSummaries) return;
+  indexedSummaries = summaries;
+  rootById = new Map();
+  childrenByRoot = new Map();
+  for (const [id, sum] of summaries) {
+    const root = rootOf(id, summaries);
+    rootById.set(id, root);
+    let list = childrenByRoot.get(root);
+    if (!list) {
+      list = [];
+      childrenByRoot.set(root, list);
+    }
+    list.push([id, sum]);
+  }
 }
 
 /**
@@ -869,15 +982,21 @@ function tick(): void {
     storeProblem.now(`${APP} cannot be read: ${(err as Error).message}`);
     return;
   }
+  indexSummaries(summaries);
   const roots = new Map<string, Holder>();
   for (const scan of [held, heldBefore])
-    for (const [id, h] of scan) if (summaries.has(id) && !roots.has(rootOf(id, summaries))) roots.set(rootOf(id, summaries), h);
+    for (const [id, h] of scan) {
+      const root = rootById.get(id);
+      if (root !== undefined && !roots.has(root)) roots.set(root, h);
+    }
   for (const [id, holder] of roots) {
     let s = sessions.get(id);
     if (!s || s.done) {
       // A done session not yet gone keeps its transport, so its final report and rows still go out.
-      s = { id, loops: new Map(), holder, done: false, transport: s?.transport ?? new Transport(serverUrl, token, HEARTBEAT_MS, log, NAME, id), sent: null, gitAt: 0, tasks: new Map(), placeCwd: null, projectRoot: null, repoName: null, git: null, files: null, gitBase: null };
+      s = { id, loops: new Map(), holder, done: false, dirty: true, transport: s?.transport ?? new Transport(serverUrl, token, HEARTBEAT_MS, log, NAME, id), sent: null, gitAt: 0, tasks: new Map(), placeCwd: null, projectRoot: null, repoName: null, git: null, files: null, gitBase: null };
       sessions.set(id, s);
+    } else if (s.holder.pid !== holder.pid || s.holder.started !== holder.started || s.holder.surface !== holder.surface) {
+      s.dirty = true;
     }
     s.holder = holder;
   }
@@ -885,13 +1004,33 @@ function tick(): void {
   for (const s of sessions.values()) {
     const ending = !s.done && !roots.has(s.id);
     if (!s.done) {
-      for (const [id, sum] of summaries) if (!s.loops.has(id) && rootOf(id, summaries) === s.id) s.loops.set(id, newLoop(id, sum));
-      if (!s.loops.has(s.id)) s.loops.set(s.id, newLoop(s.id, null));
+      for (const [id, sum] of childrenByRoot.get(s.id) ?? []) {
+        if (!s.loops.has(id)) {
+          s.loops.set(id, newLoop(id, sum));
+          s.dirty = true;
+        }
+      }
+      if (!s.loops.has(s.id)) {
+        s.loops.set(s.id, newLoop(s.id, null));
+        s.dirty = true;
+      }
       for (const l of s.loops.values()) {
-        l.summary = summaries.get(l.id) ?? l.summary;
+        const nextSummary = summaries.get(l.id) ?? l.summary;
+        if (nextSummary !== l.summary) {
+          l.summary = nextSummary;
+          s.dirty = true;
+        }
+        const since = heldSince(s, l);
+        if (since !== l.lastHeldSince) {
+          l.lastHeldSince = since;
+          s.dirty = true;
+        }
         const db = new Db(l.id);
         try {
-          if (!watched(s, l)) l.activity = [];
+          if (!watched(s, l) && l.activity.length) {
+            l.activity = [];
+            s.dirty = true;
+          }
           budget -= readTranscript(s, l, db, now, ending ? Math.max(budget, READ_BUDGET) : Math.max(0, budget));
           if (readDb(s, l, db, now) || ending) settle(s, l, db, now, ending);
         } finally {
@@ -904,13 +1043,19 @@ function tick(): void {
         void pollRepo(s, cwd, { saved, id: s.id }).catch((err: Error) => log(`${NAME}: git in ${cwd}: ${err.message}`));
       }
     }
-    if (ending) s.done = true;
+    if (ending) {
+      s.done = true;
+      s.dirty = true;
+    }
     void send(s, now).catch((err: Error) => log(`${NAME}: report: ${err.message}`));
   }
 }
 
+let scanning = false;
 /** Which conversations agy holds; a scan that cannot be read keeps the last one (said once), so no session ends because of it. */
 async function scan(): Promise<void> {
+  if (scanning) return;
+  scanning = true;
   try {
     const now = await readHeld();
     heldBefore = held;
@@ -923,6 +1068,8 @@ async function scan(): Promise<void> {
     scanned = true;
   } catch (err) {
     scanProblem.now(`which conversations agy holds cannot be read now: ${(err as Error).message}`);
+  } finally {
+    scanning = false;
   }
 }
 

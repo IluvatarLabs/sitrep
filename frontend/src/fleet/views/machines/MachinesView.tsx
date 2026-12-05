@@ -199,7 +199,7 @@ function Versions({ m }: { m: MachineView }) {
     );
   };
   const reporters = REPORTERS.map(version);
-  if (!reporters.some(Boolean) && !m.codexDaemon) return <Unknown reason="No Claude or Codex reporter version reported" />;
+  if (!reporters.some(Boolean) && !m.codexDaemon) return <Unknown reason="No reporter version reported" />;
   return (
     <>
       {reporters.some(Boolean) ? <Dots items={reporters} /> : null}

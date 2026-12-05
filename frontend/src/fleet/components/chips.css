@@ -18,6 +18,7 @@
   gap: 5px;
   max-width: 100%;
   min-width: 0;
+  overflow: hidden;
   font-size: var(--t-xs);
   font-weight: 500;
   line-height: 18px;
@@ -329,7 +330,7 @@
 .pw-provider {
   gap: 0 var(--s2);
 }
-.pw-provider > svg.i.logo {
+.pw-provider > svg.i {
   flex: none;
   width: 14px;
   height: 14px;

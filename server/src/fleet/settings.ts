@@ -12,7 +12,7 @@ export const BUILT_IN: EditableSettings = {
   activityFeed: true,
   trace: true,
   requireSignInToView: false,
-  stuckAfterMs: { opus: 600_000, sonnet: 240_000, haiku: 180_000, fable: 180_000, openai: 180_000, other: 180_000 },
+  stuckAfterMs: { opus: 600_000, sonnet: 240_000, haiku: 180_000, fable: 180_000, openai: 180_000, gemini: 360_000, other: 180_000 },
   lifecycle: { removeAfterMs: 75_000, lingerMs: 8_000, detachedHideAfterMs: 60_000 },
   retention: { samplesMs: DAY_MS, eventsMs: 30 * DAY_MS, sessionsMs: 30 * DAY_MS },
 };
@@ -25,6 +25,7 @@ const NUMBERS = {
     haiku: 'STUCK_AFTER_MS_HAIKU',
     fable: 'STUCK_AFTER_MS_FABLE',
     openai: 'STUCK_AFTER_MS_OPENAI',
+    gemini: 'STUCK_AFTER_MS_GEMINI',
     other: 'STUCK_AFTER_MS_OTHER',
   },
   lifecycle: { removeAfterMs: 'REMOVE_AFTER_MS', lingerMs: 'LINGER_MS', detachedHideAfterMs: 'DETACHED_HIDE_AFTER_MS' },

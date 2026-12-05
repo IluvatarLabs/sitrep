@@ -11,8 +11,8 @@
 // header keeps its counts and shows the worst state it hides. A name that is only its project's folder gives way to the
 // session's branch. Then how many more machines the server knows, opening Machines. A session's row opens its page (the current
 // row while it is open). An ended session keeps its row until it leaves, counted in no live count. Details (useDetails, the
-// switch the Fleet's cards and List rows read too) gives each session row a second line (its model, plan and agents) or keeps it
-// to one, remembered per browser, one line by default.
+// switch the Fleet's cards and List rows read too) adds two lines under each session row (its model and effort on the second,
+// and its context bar, plan steps and agents on the third) or keeps it to one, remembered per browser, one line by default.
 import { useId, useState, type ReactNode } from "react";
 import type { RefusalView } from "../../../../server/src/fleet/protocol";
 import { ADD_MACHINE_HASH, hashFor, VIEWS, type Route, type View } from "../../route";
@@ -198,8 +198,8 @@ interface RowProps {
 }
 
 /**
- * A session: its mark, name and harness, then how long it has waited on you or its auto-compacts. Detailed, the line also
- * keeps the auto-compacts while it waits, and a second line follows (SecondLine).
+ * A session: its mark, name and harness, then how long it has waited on you or its auto-compacts. Detailed, the first line also
+ * keeps the auto-compacts while it waits, and two detail lines follow (SecondLine).
  */
 function SessionRow({ s, name, nested, now, current, fresh, detailed }: RowProps) {
   const state = stateOf(s);

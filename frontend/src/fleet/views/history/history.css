@@ -67,9 +67,11 @@
 .hs-table tbody tr:hover > * { background: var(--band); }
 .hs-cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A model is never cut: a name too long for its column wraps beside the mark onto the row's second line (at its hyphens, else
-   anywhere), the mark staying on the first. */
-.hs-table .model { align-items: flex-start; white-space: normal; }
+   anywhere), the mark staying on the first; an unmarked harness wraps onto its own line above the model when both do not fit. */
+.hs-table .model { align-items: flex-start; flex-wrap: wrap; row-gap: 0; white-space: normal; }
+.hs-table .model:not(:has(.chip-harness)) { flex-wrap: nowrap; }
 .hs-table .model > svg.i { margin-top: 3px; }
+.hs-table .chip-harness { flex: 0 1 auto; min-width: 0; max-width: calc(100% - 17px); overflow-wrap: anywhere; }
 .hs-table .model-name { overflow: visible; overflow-wrap: anywhere; }
 /* Cut from the front, as .hs-proj is: right to left puts the ellipsis there, and the cell's bdi keeps its order. */
 .hs-front { direction: rtl; text-align: left; }

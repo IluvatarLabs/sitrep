@@ -4,11 +4,11 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import { ModelChip } from "../../components/Chips";
 import { osLogo } from "../../components/Icons";
 import { PlanWindows } from "../../components/PlanWindows";
-import { fmtUsd, plural } from "../../format";
+import { COST_PARTIAL_WHY, fmtUsd, plural } from "../../format";
 import { countIn, GROUP_BYS, type Group, type GroupBy } from "../../groups";
 import { SORTS, type SortKey } from "../../logic";
 import { isHeadless, liveCount } from "../../states";
-import type { MachineView, ProviderName, SessionView } from "../../types";
+import type { MachineSpendView, MachineView, ProviderName, SessionView } from "../../types";
 import { Dots, dotsText } from "../../ui/Dots";
 import { Station } from "../../ui/Station";
 import { Unknown } from "../../ui/Unknown";
@@ -167,13 +167,14 @@ export function ListHead({ id, title, count }: { id: string; title: string; coun
  * share of the fleet's ("45% of today's spend", the figures in the title), and its plan windows with their resets.
  * One line, ending in "…" where it does not fit; the plan windows, last, give way first.
  */
-export function GroupHead({ group, open, onToggle, bodyId, spend }: { group: Group; open: boolean; onToggle: () => void; bodyId: string; spend: number | null }) {
+export function GroupHead({ group, open, onToggle, bodyId, spend }: { group: Group; open: boolean; onToggle: () => void; bodyId: string; spend: MachineSpendView | null }) {
   const total = useContext(FleetSpendTotal);
   const { machines, now } = useContext(FleetMachines);
   const machine = group.kind === "machine" ? machines.find((m) => m.id === group.sessions[0]?.machine.id) : undefined;
   const waits = countIn(group, "needs-you");
-  const pct = spend !== null && total !== null && total > 0 ? Math.round((spend / total) * 100) : null;
-  const share = pct === null || spend === null || total === null ? undefined : `${pct}% of the fleet's est. spend today (${fmtUsd(spend)} of ${fmtUsd(total)})`;
+  const pct = spend !== null && total !== null && total > 0 ? Math.round((spend.costUsd / total) * 100) : null;
+  const share = pct === null || spend === null || total === null ? null : `${pct}% of the fleet's est. spend today (${fmtUsd(spend.costUsd)}${spend.partial ? "+" : ""} of ${fmtUsd(total)})`;
+  const spendTitle = spend === null ? undefined : dotsText([share, spend.partial ? COST_PARTIAL_WHY : null]) || undefined;
   return (
     <h3 className="ui-group-head ctl-group-h">
       <button type="button" className="ctl-group" aria-expanded={open} aria-controls={bodyId} onClick={onToggle}>
@@ -192,8 +193,10 @@ export function GroupHead({ group, open, onToggle, bodyId, spend }: { group: Gro
                   <span className="ui-vh">{needYouWords(waits)}</span>
                 </span>
               ) : null,
-              // Null once the totals are in: a model here has no price, so the machine says it does not know, never less.
-              spend !== null ? <span title={share}>{`est. ${fmtUsd(spend)} today${pct === null ? "" : ` · ${pct}% of today's spend`}`}</span> : group.kind === "machine" && total !== null ? (
+              // Null once the totals are in: every model used here today has no price, so the machine says it does not know, never $0.
+              spend !== null ? (
+                <span title={spendTitle}>{`est. ${fmtUsd(spend.costUsd)}${spend.partial ? "+" : ""} today${pct === null ? "" : ` · ${pct}% of today's spend`}`}</span>
+              ) : group.kind === "machine" && total !== null ? (
                 <span>
                   est. <Unknown reason="No price for some models" /> today
                 </span>
@@ -214,7 +217,7 @@ export function GroupHead({ group, open, onToggle, bodyId, spend }: { group: Gro
 export function Groups(props: {
   shape: FleetShape;
   prefs: FleetPrefsApi;
-  spendOf: (machineId: string) => number | null;
+  spendOf: (machineId: string) => MachineSpendView | null;
   idPrefix: string;
   children: (sessions: SessionView[], bodyId: string, hidden: boolean) => ReactNode;
 }) {

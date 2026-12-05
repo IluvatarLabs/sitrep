@@ -198,6 +198,26 @@ function totalsOf(a: Map<string, AnyValue>): [number | null, number | null] {
   return [n('prompt_tokens') ?? n('input_tokens'), n('completion_tokens') ?? n('output_tokens')];
 }
 
+/** Token usage key pairs where an inner span may use the newer or older name while the outer used the other. */
+const TOKEN_ALIASES: readonly [string, string][] = [
+  ['gen_ai.usage.input_tokens', 'gen_ai.usage.prompt_tokens'],
+  ['gen_ai.usage.output_tokens', 'gen_ai.usage.completion_tokens'],
+  ['gen_ai.usage.cache_write.input_tokens', 'gen_ai.usage.cache_creation.input_tokens'],
+];
+
+/** Merges inner's attributes over outer's, dropping outer's older or newer token synonym when inner reports the other. */
+function mergeAttrs(outer: Map<string, AnyValue>, inner: Map<string, AnyValue>): Map<string, AnyValue> {
+  const merged = new Map(outer);
+  for (const [a, b] of TOKEN_ALIASES) {
+    const hasA = count(inner.get(a)) !== null;
+    const hasB = count(inner.get(b)) !== null;
+    if (hasA && !hasB) merged.delete(b);
+    else if (hasB && !hasA) merged.delete(a);
+  }
+  for (const [k, v] of inner) merged.set(k, v);
+  return merged;
+}
+
 /**
  * Whether a model request span directly inside another can be the same request: the same operation, no other response, and,
  * when neither names a response, no other input or output count than the outer reports. Where one names it, counts are no
@@ -329,7 +349,9 @@ export function sessionsOf(resourceSpans: readonly unknown[], ctx: TraceContext)
   const innerOf = new Map<Span, Span>();
   for (const [outer, kids] of inside) {
     const named = kids.filter((s) => responseOf(s) !== null && responseOf(s) === responseOf(outer));
-    const inner = named.length === 1 ? named[0] : kids.length === 1 ? kids[0] : undefined;
+    // Without a response id tying outer to one child, exclude failed tokenless retry attempts when checking for a single answered child.
+    const answered = named.length === 0 && kids.length > 1 ? kids.filter((s) => !(s.failed && tokensOf(s.attrs) === null)) : kids;
+    const inner = named.length === 1 ? named[0] : answered.length === 1 ? answered[0] : undefined;
     if (inner !== undefined) innerOf.set(outer, inner);
   }
   const folded = new Set<Span>();
@@ -340,7 +362,7 @@ export function sessionsOf(resourceSpans: readonly unknown[], ctx: TraceContext)
       chain.push([outer, inner]);
     }
     for (const [outer, inner] of chain.reverse()) {
-      outer.attrs = new Map([...outer.attrs, ...inner.attrs]);
+      outer.attrs = mergeAttrs(outer.attrs, inner.attrs);
       steps.push(inner);
     }
   }

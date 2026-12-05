@@ -381,6 +381,7 @@ button.lr-fold:hover {
   grid-area: model;
   display: flex;
   min-width: 0;
+  overflow: hidden;
 }
 .lr-fig {
   display: inline-flex;

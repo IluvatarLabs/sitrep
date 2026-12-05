@@ -24,7 +24,7 @@ export const NO_PRICE = "No price for this model";
  */
 export function Usd({ usd, family, why }: { usd: number | null; family?: ModelFamily; why?: string }) {
   if (usd !== null && Number.isFinite(usd)) return <>{fmtUsd(usd)}</>;
-  return <Unknown reason={why ?? (family === "openai" || family === "other" ? NO_PRICE : "No estimate")} />;
+  return <Unknown reason={why ?? (family === "openai" || family === "gemini" || family === "other" ? NO_PRICE : "No estimate")} />;
 }
 
 /** One part of a line built once: the words it says (a title or a screen reader reads them) and, when it is drawn differently, how. */

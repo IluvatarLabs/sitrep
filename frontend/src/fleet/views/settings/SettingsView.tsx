@@ -60,6 +60,7 @@ const TIMES: { title: string; hint?: string; rows: TimeSetting[] }[] = [
         ["haiku", "Haiku"],
         ["fable", "Fable"],
         ["openai", "OpenAI"],
+        ["gemini", "Gemini"],
         ["other", "Other"],
       ] as const
     ).map(([key, label]) => ({ group: "stuckAfterMs" as const, key, label, unit: "min" as const })),

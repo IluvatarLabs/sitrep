@@ -322,9 +322,8 @@ const TYPICAL = "The median of the group's sessions that have the figure";
 
 /**
  * A group as its row names it, from the server's key for it (history.ts keysOf), which is the row's title: a day and a week (its
- * Monday) as days read; a model by its name, which is its key as the contract names it, named once more for a Gemini id the
- * contract leaves as it is (logic modelIdName); and a harness with its version as Compare names one (its key: the harness's
- * name, a space, the version or "—"; a harness's name has no space).
+ * Monday) as days read; a model by its name (logic modelIdName); and a harness with its version as Compare names one (its key:
+ * the harness's name, a space, the version or "—"; a harness's name has no space).
  */
 function groupName(by: GroupKey, key: string): string {
   if (by === "day" || by === "week") return dayLabel(key);

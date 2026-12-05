@@ -775,14 +775,32 @@ export function problemItems(sessions: readonly SessionView[]): Problem[] {
   return [...troubled.map((t) => t.p), ...files.values()];
 }
 
+/** One machine's estimated spend today as a view renders it: the priced total and whether unpriced usage is left out. */
+export interface MachineSpendView {
+  costUsd: number;
+  partial: boolean;
+}
+
 /**
- * A machine's estimated spend today, as Now shows it on the machine (Kpis.costTodayByMachine): 0 when it spent nothing today,
- * null when its spend is on a model with no price, and null while the fleet's figures are not known.
+ * A machine's estimated spend today (Kpis.costTodayByMachine): `{ costUsd: 0, partial: false }` when it spent nothing today,
+ * `{ costUsd, partial: true }` when it has both priced spend and usage on an unpriced model, null when its only spend today is
+ * unpriced (unknown, never $0) or while the fleet's figures are not known.
  */
-export function machineCostToday(kpis: Pick<Kpis, 'costTodayByMachine'> | null, machineId: string): number | null {
+export function machineSpendToday(kpis: Pick<Kpis, 'costTodayByMachine'> | null, machineId: string): MachineSpendView | null {
   if (!kpis) return null;
   const spend = kpis.costTodayByMachine.find((m) => m.machineId === machineId);
-  return spend === undefined ? 0 : spend.unpriced ? null : spend.costUsd;
+  if (spend === undefined) return { costUsd: 0, partial: false };
+  if (spend.unpriced && spend.costUsd === 0) return null;
+  return { costUsd: spend.costUsd, partial: spend.unpriced };
+}
+
+/**
+ * A machine's estimated spend today as a number (Kpis.costTodayByMachine): 0 when it spent nothing today, its priced total even
+ * when additional unpriced usage was also spent, null when its only spend today is on a model with no price, and null while the
+ * fleet's figures are not known.
+ */
+export function machineCostToday(kpis: Pick<Kpis, 'costTodayByMachine'> | null, machineId: string): number | null {
+  return machineSpendToday(kpis, machineId)?.costUsd ?? null;
 }
 
 // ---- Responding -------------------------------------------------------------
@@ -997,8 +1015,8 @@ export interface ModelPriceSet {
 
 // ---- View types (server to UI; the UI imports them with `import type`) ---------------------------
 
-/** The model's family, from a lowercase match on its id: Claude's four, `openai` for Codex models, else `other`. */
-export type ModelFamily = 'opus' | 'sonnet' | 'haiku' | 'fable' | 'openai' | 'other';
+/** The model's family, from a lowercase match on its id: Claude's four, `openai` for Codex models, `gemini` for Gemini models, else `other`. */
+export type ModelFamily = 'opus' | 'sonnet' | 'haiku' | 'fable' | 'openai' | 'gemini' | 'other';
 
 /** GPT, ChatGPT and Codex ids, and the o-series. */
 const OPENAI_ID = /^(gpt|chatgpt|codex)([-._:\d]|$)|^o\d/;
@@ -1010,12 +1028,14 @@ const CLAUDE_FAMILIES = ['opus', 'sonnet', 'haiku', 'fable'] as const;
 
 /**
  * The family a model belongs to, read from its id in any case: `openai` for the GPT, ChatGPT, Codex and o-series
- * models Codex runs; a Claude family for a bare Claude Code alias or an id that names Claude; `other` for everything else, so a
- * model whose id merely contains a family's word is not taken for Claude.
+ * models Codex runs; `gemini` for Gemini model ids (bare or gateway-prefixed); a Claude family for a bare Claude Code alias
+ * or an id that names Claude; `other` for everything else, so a model whose id merely contains a family's word is not taken
+ * for Claude.
  */
 export const family = (model: string | null | undefined): ModelFamily => {
   const id = model?.toLowerCase() ?? '';
   if (OPENAI_ID.test(id)) return 'openai';
+  if (id.startsWith('gemini') || id.includes('/gemini')) return 'gemini';
   const claude = id.includes('claude') || CLAUDE_ALIAS.test(id);
   return (claude && CLAUDE_FAMILIES.find((name) => id.includes(name))) || 'other';
 };
@@ -1048,12 +1068,42 @@ function codexName(id: string): string {
   return `GPT-${first}${rest.map((w) => join + word(w)).join('')}`;
 }
 
-/** A model as its harness names it: a Claude family and its version ('Sonnet 5.5'), any other id by Codex's rule. */
+/**
+ * A Gemini model as its maker names it: an optional `gemini/` gateway prefix is stripped; irregular picker names are listed
+ * explicitly; `gemini-<version>-<word>` reads "Gemini <version> <Word>" (`gemini-4-neon` -> "Gemini 4 Neon"), and standard
+ * multi-word public Gemini suffixes (`pro-preview`, `flash-lite`, `flash-preview`, `pro-exp`, `flash-thinking`, `flash-latest`,
+ * `pro-latest`) are title-cased (`gemini-3.1-pro-preview` -> "Gemini 3.1 Pro Preview"). Any other shape (`gemini-4-hydrogen-tiered`)
+ * stays raw rather than inventing a name.
+ */
+const GEMINI_ID = /^gemini-(\d+(?:\.\d+)?)-([a-z]+)$/;
+const GEMINI_MULTI = /^gemini-(\d+(?:\.\d+)?)-(pro-preview|flash-lite|flash-preview|pro-exp|flash-thinking|flash-latest|pro-latest)$/;
+const GEMINI_NAMES: ReadonlyMap<string, string> = new Map([
+  ['gemini-pro-orchestrator', 'Orchestrator (Carbon)'],
+  ['gemini-pro-orchestrator-neon', 'Orchestrator (Neon)'],
+  ['gemini-pro-orchestrator-argon', 'Orchestrator (Argon)'],
+]);
+
+const titleWord = (w: string): string => w.charAt(0).toUpperCase() + w.slice(1);
+
+function geminiName(id: string): string | undefined {
+  const lower = id.toLowerCase().replace(/^gemini\//, '');
+  const named = GEMINI_NAMES.get(lower);
+  if (named !== undefined) return named;
+  const multi = GEMINI_MULTI.exec(lower);
+  if (multi) return `Gemini ${multi[1]!} ${multi[2]!.split('-').map(titleWord).join(' ')}`;
+  const simple = GEMINI_ID.exec(lower);
+  return simple ? `Gemini ${simple[1]!} ${titleWord(simple[2]!)}` : undefined;
+}
+
+/** A model as its maker names it: a Claude family and its version ('Sonnet 5.5'), a Gemini id ('Gemini 4 Neon'), a GPT id by Codex's rule ('GPT-5 Mini'), or the id itself. */
 export function familyName(family: ModelFamily, id: string | null): string {
-  if (!(CLAUDE_FAMILIES as readonly ModelFamily[]).includes(family)) return id === null ? (family === 'openai' ? 'OpenAI' : 'unknown') : codexName(id);
-  const version = modelVersion(id);
-  const name = family.charAt(0).toUpperCase() + family.slice(1);
-  return version ? `${name} ${version}` : name;
+  if ((CLAUDE_FAMILIES as readonly ModelFamily[]).includes(family)) {
+    const version = modelVersion(id);
+    const name = family.charAt(0).toUpperCase() + family.slice(1);
+    return version ? `${name} ${version}` : name;
+  }
+  if (id === null) return family === 'openai' ? 'OpenAI' : family === 'gemini' ? 'Gemini' : 'unknown';
+  return geminiName(id) ?? codexName(id);
 }
 
 /** A model named from its id alone, where no family comes with it: its family by the server's rule for an id (protocol family). */
@@ -1479,7 +1529,7 @@ export interface ActivityView extends ActivityEvent {
 export interface MachineSpend {
   machineId: string;
   costUsd: number;
-  /** Tokens were spent today on a model with no price row: show "—", not a total. */
+  /** Tokens were spent today on a model with no price row; when `costUsd > 0`, the total is partial ("+ unpriced"), else unknown ("—"). */
   unpriced: boolean;
 }
 

@@ -198,7 +198,7 @@ const LEGACY_KEYS = { url: 'ANTIGRAVITY_REPORTER_SERVER_URL', token: 'ANTIGRAVIT
 export function agyVersion(): string | null {
   const r = spawnSync('agy', ['--version'], { encoding: 'utf8', timeout: 30_000 });
   if (r.error) return null;
-  return /\d+\.\d+\.\d+\S*/.exec(r.stdout ?? '')?.[0] ?? '';
+  return /\d+\.\d+\.\d+/.exec(r.stdout ?? '')?.[0] ?? '';
 }
 
 /** Whether `cmd` is an executable file in a folder of this PATH, which a service install gives the service as its own (systemdUnit, launchdPlist). */

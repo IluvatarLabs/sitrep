@@ -5,13 +5,13 @@
 // stay the whole fleet's and say so.
 import { useState, type PointerEvent, type ReactNode } from "react";
 import { areaPoints, indexAt, seriesPoints, windowMean, xOf } from "../../chart";
-import { fmtClock, fmtTok, fmtUsd, plural } from "../../format";
+import { COST_PARTIAL_WHY, fmtClock, fmtCost, fmtTok, fmtUsd, plural } from "../../format";
 import { familyName, unpricedUse } from "../../logic";
 import { providerInfo } from "../../provider";
 import { readJson, writeJson } from "../../storage";
-import type { Kpis, MachineView, ModelFamily, ProviderName, SessionView } from "../../types";
-import { cssVar } from "../../components/Chips";
-import { Dots } from "../../ui/Dots";
+import type { Kpis, MachineSpendView, MachineView, ModelFamily, ProviderName, SessionView } from "../../types";
+import { cssVar, HarnessName } from "../../components/Chips";
+import { Dots, dotsText } from "../../ui/Dots";
 import { Unknown } from "../../ui/Unknown";
 
 interface ModelSpend {
@@ -86,10 +86,10 @@ function ByModel({ rows, span, onSpan, since }: { rows: ModelSpend[]; span: Spen
           const { Logo, name } = providerInfo(r.provider);
           return (
             <li key={r.key}>
-              <span className="mc-bar-name">
+              <span className="mc-bar-name" title={dotsText([name, r.name])}>
                 <Logo />
-                <span className="ui-vh">{`${name} `}</span>
-                {r.name}
+                <HarnessName provider={r.provider} spoken />
+                <span className="mc-bar-model">{r.name}</span>
               </span>
               <span className="mc-track" aria-hidden="true">
                 <i style={{ width: `${top > 0 ? (r.usd / top) * 100 : 0}%`, ...cssVar(`var(--${r.family})`) }} />
@@ -203,13 +203,16 @@ export interface TodayScope {
 
 /**
  * The est. spend since local midnight: the fleet's, or the scope's machines' summed from the server's split by machine, where a
- * machine missing from the split spent nothing recorded today and one with unpriced use is unknown (as its Machines row says).
+ * machine missing from the split spent nothing recorded today; priced spend stays visible with "+" when other models have no
+ * price, and unpriced usage with no priced spend is unknown.
  */
-function spendToday(kpis: Kpis, scope: TodayScope | null): number | { unknown: string } {
-  if (!scope) return kpis.costToday;
+function spendToday(kpis: Kpis, scope: TodayScope | null): MachineSpendView | null {
+  if (!scope) return { costUsd: kpis.costToday, partial: false };
   const ids = new Set(scope.machines.map((m) => m.id));
   const rows = kpis.costTodayByMachine.filter((r) => ids.has(r.machineId));
-  return rows.some((r) => r.unpriced) ? { unknown: "No price for some models" } : rows.reduce((n, r) => n + r.costUsd, 0);
+  const costUsd = rows.reduce((n, r) => n + r.costUsd, 0);
+  const partial = rows.some((r) => r.unpriced);
+  return costUsd === 0 && partial ? null : { costUsd, partial };
 }
 
 export function Today({ kpis, live, now, scope }: { kpis: Kpis | null; live: readonly SessionView[]; now: number; scope: TodayScope | null }) {
@@ -229,11 +232,12 @@ export function Today({ kpis, live, now, scope }: { kpis: Kpis | null; live: rea
   if (kpis && scope?.machines.length === 0) meta = "No machine matches";
   else if (kpis) {
     const spend = spendToday(kpis, scope);
+    const title = dotsText(["Since local midnight, ended sessions included", spend?.partial ? COST_PARTIAL_WHY : null]);
     meta = (
       <Dots
         items={[
-          <span key="c" title="Since local midnight, ended sessions included">
-            est. <b className="mc-num">{typeof spend === "number" ? fmtUsd(spend) : <Unknown reason={spend.unknown} />}</b>
+          <span key="c" title={title}>
+            est. <b className="mc-num">{spend !== null ? fmtCost(spend.costUsd, spend.partial) : <Unknown reason="No price for some models" />}</b>
           </span>,
           unpricedLive > 0 ? `${plural(unpricedLive, "live session")} not priced` : null,
         ]}

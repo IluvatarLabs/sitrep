@@ -31,6 +31,7 @@ const MARKED: Readonly<Record<MarkedHarness, ProviderInfo>> = {
   opencode: { name: "OpenCode", app: "OpenCode", Logo: LogoOpenCode },
   pi: { name: "Pi", app: "Pi", Logo: LogoPi },
   "github-copilot": { name: "GitHub Copilot", app: "GitHub Copilot", Logo: LogoCopilot },
+  "copilot-chat": { name: "GitHub Copilot", app: "GitHub Copilot", Logo: LogoCopilot },
   goose: { name: "Goose", app: "Goose", Logo: LogoGoose },
   "qwen-code": { name: "Qwen Code", app: "Qwen Code", Logo: LogoQwen },
 };
