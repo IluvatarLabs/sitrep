@@ -59,20 +59,31 @@ async function placeAt(cwd: string, root: string | null, repo: SessionRepo | nul
  * Follows a moved session from what the reporter holds (the folder and root reported now, and what `$.session.cwd()` last
  * answered). `moved` is null while the folder is the one held; `sessionCwd` is the answer to hold for next time.
  */
+/**
+ * The session's answers `follow` needs, each a call the hook makes on `$` at its own call site. The mod loader accepts `$`
+ * only spelled `$.noun.event(...)` there, never handed on to an imported function, so the hook passes these closures instead.
+ */
+export interface FollowEngine {
+  cwd: () => ReturnType<EngineInterface['session']['cwd']>;
+  root: () => ReturnType<EngineInterface['session']['root']>;
+  repo: () => ReturnType<EngineInterface['session']['repo']>;
+  run: (argv: string[], opts: { cwd: string; timeoutMs: number }) => ReturnType<EngineInterface['process']['run']>;
+}
+
 export async function follow(
-  $: Pick<EngineInterface, 'session' | 'process'>,
+  engine: FollowEngine,
   held: { cwd: string; projectRoot: string | null; sessionCwd: string | null },
   hookCwd?: string,
 ): Promise<{ sessionCwd: string | null; moved: Moved | null }> {
-  const answered = await quietly<string | null>(() => $.session.cwd(), null);
+  const answered = await quietly<string | null>(() => engine.cwd(), null);
   const sessionCwd = answered || held.sessionCwd;
   const cwd = currentFolder(held, answered, hookCwd);
   if (cwd === held.cwd) return { sessionCwd, moved: null };
   // A new folder: what the session says of it first, then git run inside it.
-  const root = await quietly<string | null>(() => $.session.root(), null);
-  const repo = await quietly(() => $.session.repo(), null);
+  const root = await quietly<string | null>(() => engine.root(), null);
+  const repo = await quietly(() => engine.repo(), null);
   const runInCwd: Runner = async (argv) => {
-    const done = await quietly(() => $.process.run(argv, { cwd, timeoutMs: 5000 }), null);
+    const done = await quietly(() => engine.run(argv, { cwd, timeoutMs: 5000 }), null);
     return { exitCode: done?.exitCode ?? 1, stdout: done?.stdout ?? '' };
   };
   return { sessionCwd, moved: { cwd, ...(await placeAt(cwd, root, repo, runInCwd)) } };
