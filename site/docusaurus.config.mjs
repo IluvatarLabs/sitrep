@@ -9,6 +9,20 @@ export default {
   trailingSlash: true,
   onBrokenLinks: 'throw',
   onBrokenAnchors: 'throw',
+  // Google Analytics: the same tag and measurement ID as iluvatarlabs.com, in the head of every page.
+  headTags: [
+    { tagName: 'script', attributes: { async: true, src: 'https://www.googletagmanager.com/gtag/js?id=G-EPFQSSMR2R' } },
+    {
+      tagName: 'script',
+      attributes: {},
+      innerHTML: `
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+  gtag('config', 'G-EPFQSSMR2R');
+`,
+    },
+  ],
   markdown: {
     // Plain Markdown, as GitHub reads it, not MDX.
     format: 'detect',
