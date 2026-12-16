@@ -1600,10 +1600,16 @@ export interface EditableSettings {
   activityFeed: boolean;
   trace: boolean;
   requireSignInToView: boolean;
+  /** Exact OTel `service.name` values opted in for prompt/completion/tool text capture; empty by default (off). */
+  otelCaptureServices: string[];
   stuckAfterMs: Record<ModelFamily, number>;
   lifecycle: LifecycleConfig;
   retention: { samplesMs: number; eventsMs: number; sessionsMs: number };
 }
+
+/** The formats GET /api/fleet/admin/export supports: raw SITREP JSONL (default), or Actuator-native JSONL datasets. */
+export const EXPORT_FORMATS = ['raw', 'actuator-sft', 'actuator-decision', 'actuator-router'] as const;
+export type ExportFormat = (typeof EXPORT_FORMATS)[number];
 
 /** The least each group of EditableSettings' timers takes, in ms: stuck after 10 s, lifecycle timers 1 s, retention 1 hour. */
 export const SETTINGS_MIN_MS = { stuckAfterMs: 10_000, lifecycle: 1_000, retention: 3_600_000 } as const;

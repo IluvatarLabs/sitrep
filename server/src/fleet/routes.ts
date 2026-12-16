@@ -6,7 +6,7 @@ import express, { Router, type ErrorRequestHandler, type NextFunction, type Requ
 import rateLimit from 'express-rate-limit';
 import { setNewest, type Fleet } from './fleet.js';
 import { checkReporter, serverBuild, serverVersion, supportFor } from './compat.js';
-import { GROUP_KEYS, HISTORY_IDS, LIMITS, MACHINE_HEADER, MACHINE_ID, MAIN_LOOP, sessionKey, TOKEN_HEADER, validateReport, VIEW_GATED, type GroupKey, type RefusalView, type Report, type ReportReply, type SettingsBody } from './protocol.js';
+import { EXPORT_FORMATS, GROUP_KEYS, HISTORY_IDS, LIMITS, MACHINE_HEADER, MACHINE_ID, MAIN_LOOP, sessionKey, TOKEN_HEADER, validateReport, VIEW_GATED, type GroupKey, type RefusalView, type Report, type ReportReply, type SettingsBody } from './protocol.js';
 import { FILTER_WORDS, type HistoryFilter } from './history.js';
 import { apiRequestsOf, attributesOf, field, list, str } from './telemetry.js';
 import { MAX_TRACES, protobuf, replyOf, resourceSpansOf, sessionsOf, statusOf, type Codec, type TraceState } from './otel.js';
@@ -46,6 +46,8 @@ export const TELEMETRY_BODY_LIMIT = '20mb';
 
 /** History's page: the sizes a request may ask for, and the size of one that asks for none. */
 const HISTORY_PAGE = { sizes: [25, 50, 100], fallback: 50 };
+/** Maximum sessions/rows a single `GET /admin/export?limit=N` request may cap to. */
+const MAX_EXPORT_LIMIT = 100_000;
 /** The refusals kept in memory for Machines, newest first, and the characters kept of each reason. */
 const MAX_REFUSALS = 200;
 const REASON_CHARS = 200;
@@ -411,6 +413,7 @@ export function createFleetRouter(fleet: Fleet, { token = null, logger = silentL
       const { sessions, rejected } = sessionsOf(spans, {
         now: fleet.now(), address: sourceAddress(req.ip), traces, stored: (key) => fleet.db.getSession(key), rows: (key) => fleet.db.rows(key, {}, -1).map(rowView),
         known: (key, id) => fleet.db.hasRow(key, id), quietMs: fleet.settings.lifecycle.removeAfterMs, record: fleet.settings.trace,
+        captureServices: fleet.settings.otelCaptureServices, hasAdminToken: token !== null,
       });
       const owner = ownerOf(identityOf(res));
       let refused = 0;
@@ -428,8 +431,10 @@ export function createFleetRouter(fleet: Fleet, { token = null, logger = silentL
           for (const part of checked) fleet.ingest(part, owner);
           const sessionId = checked[0]!.session.id;
           const into = sessionKey(sessionId, report.machine.id);
+          // Atomically transfer captured row texts, rows and feedback BEFORE moving usage and deleting absorbed sessions.
+          for (const from of absorbed) fleet.db.transferSessionData(from, into);
           fleet.ingestRequests(report.machine.id, requests.map((r) => ({ ...r, sessionId })), report.provider, absorbed.map((from) => [from, into] as const));
-          // The sessions its traces were before a span named it: their rows and sums are its now.
+          // The sessions its traces were before a span named it: their rows, texts, feedback and sums are its now.
           for (const from of absorbed) fleet.deleteSession(from);
           for (const [trace, state] of own) setNewest(traces, trace, state, MAX_TRACES);
         }
@@ -595,10 +600,17 @@ export function createFleetRouter(fleet: Fleet, { token = null, logger = silentL
   fleet.push = push;
   const access = mountRespondRoutes(router, { fleet, token, logger, lockout: lockout ?? new Lockout(fleet.now), onSignIn, requireToken, identityOf, signIns: signIn, push });
   // ADMIN_BASE, below the /api/fleet mount.
-  /** History's selection as JSONL lines (Fleet.exportLines), for the signed-in export; or why the query was refused. */
+  /** History's selection as JSONL lines (Fleet.exportLines), for the signed-in or token-authed export; or why the query was refused. */
   const exportOf = (query: Request['query']): AsyncGenerator<string> | Refused => {
+    const rawFormat = query.format;
+    const format = rawFormat === undefined || rawFormat === '' ? 'raw' : EXPORT_FORMATS.find((f) => f === rawFormat);
+    if (format === undefined) return { error: `format must be one of ${EXPORT_FORMATS.join(', ')}`, path: '$.query.format' };
+    const limit = count(query.limit);
+    if (limit === 'bad' || (limit !== null && (limit < 1 || limit > MAX_EXPORT_LIMIT))) {
+      return { error: `limit must be a whole number from 1 to ${String(MAX_EXPORT_LIMIT)}`, path: '$.query.limit' };
+    }
     const q = historyQuery(query, localDay(fleet.now()));
-    return 'error' in q ? q : fleet.exportLines(q.from, q.until, q.machines, q.filter);
+    return 'error' in q ? q : fleet.exportLines(q.from, q.until, q.machines, q.filter, format, limit);
   };
   router.use('/admin', createAdminRouter({ fleet, access, settingsBody, logger, exportOf }));
 

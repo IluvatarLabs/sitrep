@@ -214,7 +214,111 @@ function TimeRow({ row, ms, fallback, signedIn, onSave }: { row: TimeSetting; ms
   );
 }
 
-function ServerRows({ body, signedIn, save, error }: { body: SettingsBody; signedIn: boolean; save: (patch: SettingsPatch) => Promise<void>; error: string | null }) {
+const sameList = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((v, i) => v === b[i]);
+
+/**
+ * Opt-in list of exact OTel `service.name` values whose prompt, completion and tool texts are captured (off by default).
+ * Requires an admin secret (fail-closed when `open` is true) and rejects wildcard "*".
+ */
+function OtelCaptureRow({
+  services,
+  fallback,
+  traceOn,
+  signedIn,
+  open,
+  onSave,
+}: {
+  services: readonly string[];
+  fallback: readonly string[];
+  traceOn: boolean;
+  signedIn: boolean;
+  open: boolean;
+  onSave: (services: string[] | null) => Promise<void>;
+}) {
+  const id = useId();
+  const hintId = useId();
+  const [draft, setDraft] = useState<string | null>(null);
+  const [bad, setBad] = useState<string | null>(null);
+  const edit = (next: string | null) => {
+    setDraft(next);
+    setBad(null);
+  };
+  const commit = () => {
+    if (draft === null) return;
+    const raw = draft
+      .split(/[,\n]/)
+      .map((s) => s.trim())
+      .filter((s) => s !== "");
+    if (raw.some((s) => s === "*")) {
+      setBad('Wildcard "*" is not allowed; list exact service names');
+      return;
+    }
+    const unique = [...new Set(raw)];
+    if (unique.length > 64) {
+      setBad("At most 64 service names allowed");
+      return;
+    }
+    if (sameList(unique, services)) return edit(null);
+    void onSave(sameList(unique, fallback) ? null : unique).finally(() => edit(null));
+  };
+  const note = open ? "Requires an admin secret" : !traceOn && services.length > 0 ? "Needs record keeping on" : null;
+  return (
+    <div className="st-row">
+      <span className="st-label">
+        {signedIn && !open ? (
+          <label htmlFor={id}>OpenTelemetry app text capture</label>
+        ) : (
+          <span id={id}>OpenTelemetry app text capture</span>
+        )}
+        <span id={hintId} className="st-hint">
+          Off by default. Exact OTel service.name values opted in for prompt, completion and tool text capture (comma-separated; no wildcard *).
+        </span>
+      </span>
+      <span className="st-value">
+        {bad ? (
+          <span className="st-note st-fail" role="alert">
+            {bad}
+          </span>
+        ) : note ? (
+          <span className="st-note">{note}</span>
+        ) : null}
+        {signedIn && !open && !sameList(services, fallback) ? (
+          <button type="button" className="ui-button" onClick={() => void onSave(null)}>
+            {fallback.length === 0 ? "Reset to Off" : "Reset"}
+          </button>
+        ) : null}
+        {signedIn && !open ? (
+          <>
+            <input
+              id={id}
+              className="st-num"
+              style={{ width: 240, textAlign: "left" }}
+              type="text"
+              placeholder="Off (none)"
+              aria-describedby={hintId}
+              aria-invalid={bad !== null || undefined}
+              value={draft ?? services.join(", ")}
+              onChange={(e) => edit(e.target.value)}
+              onBlur={commit}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") commit();
+                else if (e.key === "Escape") edit(null);
+              }}
+            />
+          </>
+        ) : open ? (
+          <span>Off</span>
+        ) : services.length === 0 ? (
+          <span>Off</span>
+        ) : (
+          <Dots items={services.map((name) => <code key={name} className="st-code">{name}</code>)} />
+        )}
+      </span>
+    </div>
+  );
+}
+
+function ServerRows({ body, signedIn, open, save, error }: { body: SettingsBody; signedIn: boolean; open: boolean; save: (patch: SettingsPatch) => Promise<void>; error: string | null }) {
   const { settings: s, defaults: d } = body;
   return (
     <>
@@ -226,6 +330,7 @@ function ServerRows({ body, signedIn, save, error }: { body: SettingsBody; signe
       <SwitchRow label="Answering" on={s.respond} fallback={d.respond} signedIn={signedIn} note={s.respond && !s.activityFeed ? "Needs the activity feed" : null} onSave={(on) => save({ respond: on })} />
       <SwitchRow label="Activity feed" on={s.activityFeed} fallback={d.activityFeed} signedIn={signedIn} onSave={(on) => save({ activityFeed: on })} />
       <SwitchRow label="Keep a record of turns and calls" on={s.trace} fallback={d.trace} signedIn={signedIn} onSave={(on) => save({ trace: on })} />
+      <OtelCaptureRow services={s.otelCaptureServices} fallback={d.otelCaptureServices} traceOn={s.trace} signedIn={signedIn} open={open} onSave={(services) => save({ otelCaptureServices: services })} />
       <SwitchRow
         label="Require sign-in to view"
         hint="Signed out, this dashboard shows only the sign-in."
@@ -512,7 +617,7 @@ export function SettingsView({ fleet, browser, topBar }: ViewProps & { topBar: T
       </header>
       {/* A server with no admin secret has no sign-in to change them under (RespondMe.open). */}
       <Section id="st-server" title="Server" meta={signedIn ? null : me?.open ? "Cannot be changed until the server has an admin secret" : "Sign in to change"}>
-        {body ? <ServerRows body={body} signedIn={signedIn} save={save} error={saveError} /> : pending}
+        {body ? <ServerRows body={body} signedIn={signedIn} open={me?.open === true} save={save} error={saveError} /> : pending}
       </Section>
       <Section id="st-prices" title="Prices" meta="$ per million tokens">
         {body ? <Prices body={body} /> : pending}

@@ -1,7 +1,7 @@
 // The browser's requests that change something: signing in and out, reading and answering an ask, a message or command, this
 // browser's push notices, and the signed-in owner's admin actions. Each carries the cross-site header and the sign-in cookie,
 // an HttpOnly cookie the page never sees; the secret typed into the form is sent once and never kept.
-import { ADMIN_BASE, type Claim, type EditableSettings, type Feedback, type IssueView, type PushKeyReply, type SettingsBody } from "../../../server/src/fleet/protocol";
+import { ADMIN_BASE, type Claim, type EditableSettings, type ExportFormat, type Feedback, type IssueView, type PushKeyReply, type SettingsBody } from "../../../server/src/fleet/protocol";
 import type { AskDetail, DashboardCommand, RespondMe } from "./types";
 
 /** A header a page on another site cannot send without a preflight; every change carries it. */
@@ -67,7 +67,11 @@ export type RespondApi = typeof respondApi;
  * null drops the stored value, so `server.env`'s (else the built-in default) applies again: Settings' Reset.
  */
 export type SettingsPatch = {
-  [K in keyof EditableSettings]?: EditableSettings[K] extends object ? { [P in keyof EditableSettings[K]]?: EditableSettings[K][P] | null } : EditableSettings[K] | null;
+  [K in keyof EditableSettings]?: EditableSettings[K] extends readonly unknown[]
+    ? EditableSettings[K] | null
+    : EditableSettings[K] extends object
+      ? { [P in keyof EditableSettings[K]]?: EditableSettings[K][P] | null }
+      : EditableSettings[K] | null;
 };
 
 /** The owner's actions under ADMIN_BASE (protocol.ts lists them), signed in, through the same request as the answers. */
@@ -80,8 +84,13 @@ export const adminApi = {
   rename: (sessionId: string, name: string | null) => send<{ ok: true }>("PUT", `${ADMIN_BASE}/sessions/${enc(sessionId)}/name`, { name }),
   /** A plain link downloads it: a GET needs only the cookie. */
   backupUrl: `${ADMIN_BASE}/backup`,
-  /** History's range and filter as JSONL, a plain link too. */
-  exportUrl: (query: string) => `${ADMIN_BASE}/export?${query}`,
+  /** History's range and filter as JSONL (raw by default, or an Actuator dataset format), a plain cookie-authenticated link. */
+  exportUrl: (query: string, format: ExportFormat = "raw") => {
+    const params = new URLSearchParams(query);
+    if (format !== "raw") params.set("format", format);
+    const qs = params.toString();
+    return qs ? `${ADMIN_BASE}/export?${qs}` : `${ADMIN_BASE}/export`;
+  },
   /** Feedback on a session, or on one of its rows (`rowId`); a number is a score, anything else a value. */
   addFeedback: (sessionId: string, body: { rowId?: string; key: string; score?: number; value?: string; comment?: string }) =>
     send<{ ok: true; feedback: Feedback }>("POST", `${ADMIN_BASE}/sessions/${enc(sessionId)}/feedback`, body),

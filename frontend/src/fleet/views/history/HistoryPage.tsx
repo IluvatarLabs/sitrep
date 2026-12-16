@@ -8,7 +8,7 @@
 // errors that recur in their place (Issues.tsx).
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { addDays } from "../../../../../server/src/fleet/days";
-import type { GroupKey } from "../../../../../server/src/fleet/protocol";
+import type { ExportFormat, GroupKey } from "../../../../../server/src/fleet/protocol";
 import { Cost, ModelChip } from "../../components/Chips";
 import { IconChevron } from "../../components/Icons";
 import { PageNav } from "../../components/PageNav";
@@ -318,6 +318,7 @@ function SessionRow({ r, open, ticks, ranged, canDelete, onDeleted }: { r: Histo
 }
 
 const GROUPS: Record<GroupKey | "none", string> = { none: "None", day: "Day", week: "Week", model: "Model", engine: "Harness version", project: "Project", machine: "Machine", feedback: "Feedback" };
+const EXPORT_FORMATS_LABEL: Record<ExportFormat, string> = { raw: "Raw JSONL", "actuator-sft": "Actuator SFT", "actuator-decision": "Actuator Decision", "actuator-router": "Actuator Router" };
 const TYPICAL = "The median of the group's sessions that have the figure";
 
 /**
@@ -569,6 +570,7 @@ export function HistoryPage(props: Partial<ViewProps>) {
   const readsKept = useReadsKept();
   const [address, go, back] = useAddress();
   const [reloads, setReloads] = useState(0);
+  const [exportFormat, setExportFormat] = useState<ExportFormat>("raw");
   // The sessions ticked for Compare, in the order ticked (the first is the baseline): the rows themselves, so a tick outlives its
   // page and the filter. Compare puts their ids in the address, a step in the browser's history as an opened session is, so a
   // reload, a link, Back and Forward all show that comparison: the rows the page holds stand as they are and the rest are read by
@@ -721,9 +723,12 @@ export function HistoryPage(props: Partial<ViewProps>) {
           {ticked.length > 0 ? `Compare ${ticked.length}` : "Compare"}
         </button>
         {signedIn && query ? (
-          <a className="ui-button" href={adminApi.exportUrl(query.toString())} download>
-            Export
-          </a>
+          <>
+            <Select<ExportFormat> label="Export format" options={EXPORT_FORMATS_LABEL} value={exportFormat} onChange={setExportFormat} />
+            <a className="ui-button" href={adminApi.exportUrl(query.toString(), exportFormat)} download>
+              Export
+            </a>
+          </>
         ) : null}
       </div>
       {picked?.length === 0 ? (

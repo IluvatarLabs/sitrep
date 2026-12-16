@@ -1072,6 +1072,61 @@ export class FleetDb {
   }
 
   /**
+   * Atomically transfers a session's trace rows, kept row texts (keeping FTS5 triggers in sync), and feedback to another session
+   * before the absorbed session is deleted. Existing rows/parts on `toId` win on UNIQUE conflicts (`INSERT OR IGNORE`); any row
+   * on `toId` that now has kept text is marked `kept = 1`, and `toId`'s record counts are reconciled.
+   */
+  transferSessionData(fromId: string, toId: string): void {
+    if (fromId === toId) return;
+    this.tx(() => {
+      this.run(
+        'INSERT OR IGNORE INTO row_texts (session_id, row_id, part, text) SELECT ?, row_id, part, text FROM row_texts WHERE session_id = ?',
+        toId,
+        fromId,
+      );
+      this.run(
+        `INSERT OR IGNORE INTO trace_rows (session_id, id, kind, agent_id, t0, t1, turn_end, model, effort, tok_in, tok_out, tok_cr, tok_cw, stop, tool, outcome, exit_code, call_hash, error_hash, gap, kept)
+         SELECT ?, id, kind, agent_id, t0, t1, turn_end, model, effort, tok_in, tok_out, tok_cr, tok_cw, stop, tool, outcome, exit_code, call_hash, error_hash, gap, kept
+         FROM trace_rows WHERE session_id = ? ORDER BY seq`,
+        toId,
+        fromId,
+      );
+      this.run(
+        `UPDATE trace_rows SET kept = 1
+         WHERE session_id = ? AND kept = 0
+           AND EXISTS (SELECT 1 FROM row_texts x WHERE x.session_id = trace_rows.session_id AND x.row_id = trace_rows.id)`,
+        toId,
+      );
+      this.run('UPDATE feedback SET session_id = ? WHERE session_id = ?', toId, fromId);
+      this.run('DELETE FROM row_texts WHERE session_id = ?', fromId);
+      this.run('DELETE FROM trace_rows WHERE session_id = ?', fromId);
+      const counts = this.one<{ turns: number; requests: number; tools: number; known: number; failed: number; seq: number | null }>(
+        `SELECT
+           COUNT(*) FILTER (WHERE kind = 'turn') AS turns,
+           COUNT(*) FILTER (WHERE kind = 'request') AS requests,
+           COUNT(*) FILTER (WHERE kind = 'tool') AS tools,
+           COUNT(*) FILTER (WHERE kind = 'tool' AND outcome IS NOT NULL) AS known,
+           COUNT(*) FILTER (WHERE kind = 'tool' AND outcome = 'failed') AS failed,
+           MAX(seq) AS seq
+         FROM trace_rows WHERE session_id = ?`,
+        toId,
+      );
+      if (counts && counts.seq !== null) {
+        this.run(
+          'UPDATE sessions SET rec_turns = ?, rec_requests = ?, rec_tools = ?, rec_known = ?, rec_failed = ?, rec_seq = ? WHERE id = ?',
+          counts.turns,
+          counts.requests,
+          counts.tools,
+          counts.known,
+          counts.failed,
+          counts.seq,
+          toId,
+        );
+      }
+    });
+  }
+
+  /**
    * Moves a session's request sums, the spend its samples booked and its feedback to another, leaving it none, so a move made
    * again moves nothing; the spend moved, or null when it had no sums. Its only use is an app's trace that a later span names into
    * its conversation (otel.ts), whose session has no agents: the sums go to the main loop's.
