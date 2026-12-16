@@ -8,7 +8,7 @@ import type { Fleet } from './fleet.js';
 import type { BrowserAccess } from './respondRoutes.js';
 import { sourceAddress } from './auth.js';
 import { parsePatch } from './settings.js';
-import { LIMITS, type Feedback, type SettingsBody } from './protocol.js';
+import { EXPORT_FORMATS, LIMITS, TOKEN_HEADER, type Feedback, type SettingsBody } from './protocol.js';
 import type { Logger } from '../logger.js';
 
 export interface AdminDeps {
@@ -60,6 +60,23 @@ export function createAdminRouter({ fleet, access, settingsBody, exportOf, logge
   const from = (req: Request): string => sourceAddress(req.ip);
 
   admin.use(access.guard, express.json({ limit: '64kb' }), (req, res, next) => {
+    // Allow X-Sitrep-Token header auth strictly on GET/HEAD /export when an admin secret is configured (fail-closed otherwise).
+    // Browser cookie + CSRF guard remain unchanged on every other admin route; query-string tokens are never accepted.
+    if ((req.method === 'GET' || req.method === 'HEAD') && req.path === '/export') {
+      const given = req.get(TOKEN_HEADER);
+      if (given !== undefined && given !== '') {
+        if (!access.hasSecret) {
+          logger.warn(`sitrep: refused ${req.method} ${req.baseUrl}${req.path} from ${from(req)}: no admin secret`);
+          return refuse(res, 403, 'no admin secret');
+        }
+        if (access.matchesToken(given)) {
+          res.locals.exportActor = 'token';
+          return next();
+        }
+        logger.warn(`sitrep: refused ${req.method} ${req.baseUrl}${req.path} from ${from(req)}: wrong token`);
+        return refuse(res, 401, `missing or wrong ${TOKEN_HEADER}`);
+      }
+    }
     if (access.signedIn(req, res)) return next();
     logger.warn(`sitrep: refused ${req.method} ${req.baseUrl}${req.path} from ${from(req)}: not signed in`);
     refuse(res, 403, 'not signed in');
@@ -112,10 +129,16 @@ export function createAdminRouter({ fleet, access, settingsBody, exportOf, logge
   // History's current range and filter as JSONL, streamed a page of lines at a time so a large export is never held whole. `pipeline`
   // ends the lines when the download stops part way, and takes an error in producing them instead of letting it end the process.
   admin.get('/export', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     const lines = exportOf(req.query);
     if ('error' in lines) return refuse(res, 400, lines.error, lines.path);
-    logger.info(`sitrep: export downloaded by ${access.name(req)} from ${from(req)}`);
-    res.attachment(`sitrep-${new Date(fleet.now()).toISOString().slice(0, 10)}.jsonl`).type('application/x-ndjson');
+    const rawFormat = req.query.format;
+    const format = typeof rawFormat === 'string' && EXPORT_FORMATS.includes(rawFormat as (typeof EXPORT_FORMATS)[number]) ? rawFormat : 'raw';
+    const actor = res.locals.exportActor === 'token' ? 'token' : access.name(req);
+    logger.info(`sitrep: export (${format}) downloaded by ${actor} from ${from(req)}`);
+    const day = new Date(fleet.now()).toISOString().slice(0, 10);
+    const file = format === 'raw' ? `sitrep-${day}.jsonl` : `sitrep-${format}-${day}.jsonl`;
+    res.attachment(file).type('application/x-ndjson');
     pipeline(Readable.from(lines), res, () => undefined);
   });
 

@@ -209,6 +209,10 @@ export interface BrowserAccess {
   signedIn(req: Request, res: Response): boolean;
   /** The name the request's sign-in was made under; `Admin` without one, which only a route behind `signedIn` reads. */
   name(req: Request): string;
+  /** Whether the server has an admin secret configured; false means token-based export auth fails closed. */
+  readonly hasSecret: boolean;
+  /** Constant-time check against the admin secret; always false when no admin secret is configured. */
+  matchesToken(given: string): boolean;
 }
 
 export function mountRespondRoutes(router: Router, d: RespondDeps): BrowserAccess {
@@ -519,7 +523,13 @@ export function mountRespondRoutes(router: Router, d: RespondDeps): BrowserAcces
   });
 
   router.use('/respond', browser);
-  return { guard, signedIn, name: (req) => d.signIns.name(req) ?? ADMIN_OWNER };
+  return {
+    guard,
+    signedIn,
+    name: (req) => d.signIns.name(req) ?? ADMIN_OWNER,
+    hasSecret: d.token !== null,
+    matchesToken: (given: string) => d.token !== null && given !== '' && matchesSecret(d.token, given),
+  };
 }
 
 /** For the report route: whether the session takes answers now, and the messages and commands waiting for it. */

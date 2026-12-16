@@ -21,7 +21,8 @@ import { RespondStore } from './respond.js';
 import { BUILT_IN, patched, settingsFromEnv, storedPatch, type SettingsChange, type SettingsPatch } from './settings.js';
 import { SseHub } from './sse.js';
 import { family, LIMITS, ROWS_PAGE, TEXT_PREVIEW } from './protocol.js';
-import type { ActivityView, Claim, Delivery, EditableSettings, Feedback, GitInfo, GroupKey, HistoryGroup, HistoryRow, IssueDetail, IssueView, KeptText, Kpis, MachineInfo, MachineState, MachineView, PriceRowView, RemovedReason, Report, RowsReply, SessionView, StateBody, TraceRow } from './protocol.js';
+import type { ActivityView, Claim, Delivery, EditableSettings, ExportFormat, Feedback, GitInfo, GroupKey, HistoryGroup, HistoryRow, IssueDetail, IssueView, KeptText, Kpis, MachineInfo, MachineState, MachineView, PriceRowView, RemovedReason, Report, RowsReply, SessionView, StateBody, TraceRow } from './protocol.js';
+import { actuatorExportLines } from './actuatorExport.js';
 import { silentLogger, type Logger } from '../logger.js';
 
 export interface FleetConfig {
@@ -615,10 +616,15 @@ export class Fleet {
    * than one piece takes to read. What changes meanwhile shows: a row stored again is written again, and a session deleted part
    * way ends where it was, but for its feedback lines, read before its rows.
    */
-  async *exportLines(from: number, to: number, machines: readonly string[], filter: HistoryFilter): AsyncGenerator<string> {
-    const line = (o: object): string => `${JSON.stringify(o)}\n`;
+  async *exportLines(from: number, to: number, machines: readonly string[], filter: HistoryFilter, format: ExportFormat = 'raw', limit: number | null = null): AsyncGenerator<string> {
     const { rows } = this.left(from, to, machines, filter, true);
-    for (const row of rows) {
+    if (format !== 'raw') {
+      yield* actuatorExportLines(this.db, rows, format, { home: this.cfg.home, pricing: this.pricing, endOf: (row) => this.endOf(row), limit });
+      return;
+    }
+    const bounded = limit === null ? rows : rows.slice(0, Math.max(0, limit));
+    const line = (o: object): string => `${JSON.stringify(o)}\n`;
+    for (const row of bounded) {
       const feedback = this.db.feedbackOf([row.id]);
       yield line({ type: 'session', ...this.historyOf(row, feedback.map(({ key, score, value }) => ({ key, score, value }))) });
       let after = 0;
