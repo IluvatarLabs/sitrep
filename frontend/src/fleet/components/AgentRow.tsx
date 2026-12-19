@@ -8,7 +8,7 @@ import { dotsText } from "../ui/Dots";
 import { Station, StationWord } from "../ui/Station";
 import { Unknown } from "../ui/Unknown";
 import { ContextMeter, Usd } from "../views/session/bits";
-import { agentStationKind } from "../views/session/trace";
+import { agentStateWord, agentStationKind } from "../views/session/trace";
 import "../views/session/session.css";
 
 /** The tree's guide lines, one per level: a line passing down, a tee or an elbow at the row's own level, or a gap. */
@@ -74,9 +74,11 @@ export const AgentRow = forwardRef<HTMLButtonElement, { a: AgentView; guides: Gu
   function AgentRow({ a, guides, now, selected, flash, delegating, asking, onSelect }, ref) {
     const kind = a.kind === "fork" ? "fork" : a.type;
     const station = agentStationKind(a, asking === true, !!delegating);
+    const word = agentStateWord(a, station);
+    const bgWaiting = a.status === "running" && a.backgroundWaiting && station === "working";
     const state = (
-      <span title={delegating ?? (station === "stuck" ? "No activity past its model's threshold" : undefined)}>
-        <StationWord kind={station} />
+      <span title={delegating ?? (station === "stuck" ? "No activity past its model's threshold" : bgWaiting ? "Waiting on background work" : undefined)}>
+        <StationWord kind={station} word={word} />
       </span>
     );
     return (

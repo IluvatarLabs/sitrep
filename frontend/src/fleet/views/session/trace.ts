@@ -91,6 +91,11 @@ export function agentStationKind(a: AgentView, asking: boolean, delegating: bool
   return a.stuck && !delegating ? "stuck" : "working";
 }
 
+/** An agent's state word: "waiting on background" while running on background work (and not stuck or asking), else its station's. */
+export function agentStateWord(a: AgentView, station: StationKind): string {
+  return a.status === "running" && a.backgroundWaiting && station === "working" ? "waiting on background" : stationWord(station);
+}
+
 export function agentName(a: AgentView): string {
   return a.description || a.name || a.type;
 }
@@ -159,7 +164,7 @@ function traceRows(s: SessionView, now: number, sort: { key: AgentSortKey | null
       kindText: agentKindText(a),
       model: familyName(a.modelFamily, a.model),
       station,
-      word: stationWord(station),
+      word: agentStateWord(a, station),
       start,
       end: Math.max(start, Math.min(a.endedAt ?? end, end)),
       open: a.endedAt === null && s.status !== "done",

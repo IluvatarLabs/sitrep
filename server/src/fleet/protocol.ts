@@ -329,6 +329,8 @@ export interface AgentReport {
   lastActivityAt: number | null;
   /** A tool call of this loop has started and not finished. */
   toolOpen: boolean;
+  /** Running and waiting on its own finite background work (not stuck); absent reads as false. */
+  backgroundWaiting?: boolean;
 }
 
 /**
@@ -1127,7 +1129,7 @@ export type PlanStepView = PlanStep & { doneSeq?: number };
 /** A plan as the server serves it, its steps numbered in the order they finished. */
 export type PlanView = Omit<Plan, 'steps'> & { steps: PlanStepView[] };
 
-export interface AgentView extends Omit<AgentReport, 'promptText' | 'answerText' | 'activity' | 'tokens'> {
+export interface AgentView extends Omit<AgentReport, 'promptText' | 'answerText' | 'activity' | 'tokens' | 'backgroundWaiting'> {
   provider: ProviderName;
   /** Its tokens by kind from its usage (cache writes of either length together); null while unknown, never 0. */
   tokens: TokenCounts | null;
@@ -1135,7 +1137,9 @@ export interface AgentView extends Omit<AgentReport, 'promptText' | 'answerText'
   /** The length of the whole prompt and answer the server holds; null when it holds none. */
   promptChars: number | null;
   answerChars: number | null;
-  /** Running, not waiting, no running agents under it, and no activity for longer than its family's threshold. */
+  /** Running and waiting on its own finite background work; not treated as stuck. */
+  backgroundWaiting: boolean;
+  /** Running, not waiting on a person or background work, no running agents under it, and no activity for longer than its family's threshold. */
   stuck: boolean;
 }
 
@@ -2111,6 +2115,7 @@ function agentOf(v: unknown, at: string): AgentReport {
     lastActivityAt: f('lastActivityAt', finiteOrNull),
     toolOpen: f('toolOpen', flag),
   };
+  if (!absent(o.backgroundWaiting)) agent.backgroundWaiting = f('backgroundWaiting', flag);
   if (!absent(o.promptText)) agent.promptText = f('promptText', text, LIMITS.fullText);
   if (!absent(o.answerText)) agent.answerText = f('answerText', text, LIMITS.fullText);
   return agent;

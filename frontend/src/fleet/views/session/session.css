@@ -351,6 +351,7 @@ button.sv-tl-row:hover { background: var(--band); }
 .sv-tl-meta { display: flex; align-items: center; justify-content: space-between; gap: var(--s1); min-width: 0; color: var(--ink-2); }
 .sv-tl-meta .station { width: 12px; height: 12px; }
 .sv-tl-meta .station-word { gap: var(--s1); min-width: 0; overflow: hidden; }
+.sv-tl-meta .station-word span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sv-tl-meta .sv-num { flex: none; color: var(--muted); }
 
 /* clip, not hidden: a hidden box is a scroll container, and the axis would stick to it instead of the sheet (CSS Overflow 3
@@ -529,6 +530,8 @@ button.ag-row:hover { background: var(--band); }
 .ag-tx em { margin-left: var(--s1); color: var(--muted); font-size: var(--t-xs); font-style: normal; }
 .ag-tx .ag-err { color: var(--fail); }
 .ag-c { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag-c .station-word { max-width: 100%; }
+.ag-c .station-word span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ag-n { text-align: right; }
 .ag-row:not(.ag-hd) .ag-n { font-variant-numeric: tabular-nums; }
 /* The tree's guides, one 16 px column a level, drawn on its middle. */

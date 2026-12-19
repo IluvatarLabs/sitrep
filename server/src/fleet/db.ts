@@ -191,6 +191,8 @@ const MIGRATIONS: readonly string[] = [
      p256dh TEXT NOT NULL, auth TEXT NOT NULL, bound TEXT NOT NULL, created_at INTEGER NOT NULL) WITHOUT ROWID;`,
   // 17: the antigravity-reporter version last reported from a machine.
   'ALTER TABLE machines ADD COLUMN antigravity_reporter TEXT;',
+  // 18: whether a running agent is waiting on its own finite background work (not stuck).
+  'ALTER TABLE agents ADD COLUMN background_waiting INTEGER NOT NULL DEFAULT 0;',
 ];
 
 export { sessionKey } from './protocol.js';
@@ -309,6 +311,7 @@ export interface AgentRow {
   failure_json: string | null;
   last_activity_at: number | null;
   tool_open: number;
+  background_waiting: number;
   /** Only from `getAgents`: the length of the full prompt and answer stored for the agent; null when there is none. */
   prompt_chars?: number | null;
   answer_chars?: number | null;
@@ -703,7 +706,7 @@ export class FleetDb {
 
   /** For a session that ended: each agent still running or queued is aborted, ending at `at` unless it has an end already. */
   abortUnfinishedAgents(sessionId: string, at: number): void {
-    this.run("UPDATE agents SET status = 'aborted', ended_at = COALESCE(ended_at, ?), tool_open = 0 WHERE session_id = ? AND status IN ('running', 'queued')", at, sessionId);
+    this.run("UPDATE agents SET status = 'aborted', ended_at = COALESCE(ended_at, ?), tool_open = 0, background_waiting = 0 WHERE session_id = ? AND status IN ('running', 'queued')", at, sessionId);
   }
 
   // Events, each stored once by its id.

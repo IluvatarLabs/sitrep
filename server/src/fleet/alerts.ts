@@ -11,7 +11,7 @@ export type StuckThresholds = Record<ModelFamily, number>;
 export interface LoopLiveness {
   /** The loop is running now (a live session's own status, or an agent's). */
   running: boolean;
-  /** The loop waits on its person. */
+  /** The loop waits on its person or on its own finite background work. */
   waiting: boolean;
   /** A loop it launched is running: a session waiting on its subagents is not stuck. */
   runningUnder: boolean;
