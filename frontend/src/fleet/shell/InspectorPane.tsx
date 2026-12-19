@@ -14,7 +14,7 @@ import type { AgentView, SessionView } from "../types";
 import { Panel } from "../ui/Panel";
 import { Dots, dotsText } from "../ui/Dots";
 import { stationWord, StationWord } from "../ui/Station";
-import { agentKindText, agentName, agentStationKind } from "../views/session/trace";
+import { agentKindText, agentName, agentStateWord, agentStationKind } from "../views/session/trace";
 import { useInspector } from "./inspector";
 
 const TITLE_ID = "shell-pane-agent";
@@ -32,8 +32,9 @@ function AgentPanel({ s, a, now, feedOn, stored }: { s: SessionView; a: AgentVie
   const { pick, back } = useInspector();
   const asking = s.asks.some((x) => x.state !== "closed" && x.agentId === a.id);
   const kind = agentStationKind(a, asking, waitingOnByRow(s).has(a.id));
+  const word = agentStateWord(a, kind);
   const rest = [agentKindText(a), familyName(a.modelFamily, a.model), `in ${s.name}`];
-  const sub = <Sub items={[<StationWord kind={kind} />, ...rest]} text={dotsText([stationWord(kind), ...rest])} />;
+  const sub = <Sub items={[<StationWord kind={kind} word={word} />, ...rest]} text={dotsText([word, ...rest])} />;
   return (
     <Panel title={agentName(a)} titleId={TITLE_ID} sub={sub} back={{ label: "Activity", onBack: back }} onClose={back}>
       <div className="shell-pane-agent">

@@ -5,7 +5,7 @@ import { localDay } from './days.js';
 import { Fleet } from './fleet.js';
 import { ingestReport } from './ingest.js';
 import { Pricing } from './pricing.js';
-import type { Report } from './protocol.js';
+import { validateReport, type Report } from './protocol.js';
 import { fixture, TEST_CONFIG } from './testing.js';
 
 const T0 = 1_791_648_000_000;
@@ -40,7 +40,7 @@ describe('ingestReport', () => {
     expect(stored().get('a2')?.status).toBe('running');
     ingestReport(f, { ...withoutA2, session: { ...withoutA2.session, status: 'done', endReason: 'other' } }, T0 + 2000);
     const after = stored();
-    expect(after.get('a2')).toMatchObject({ status: 'aborted', ended_at: T0 + 2000, tool_open: 0 });
+    expect(after.get('a2')).toMatchObject({ status: 'aborted', ended_at: T0 + 2000, tool_open: 0, background_waiting: 0 });
     expect([after.get('a1')?.status, after.get('a3')?.status]).toEqual(['done', 'failed']);
   });
 
@@ -94,5 +94,46 @@ describe('ingestReport', () => {
     expect(marks()).toEqual([1, 1]);
     start(2);
     expect(marks()).toEqual([null, 1]);
+  });
+
+  it('persists agent backgroundWaiting across SQLite and suppresses stuck only while waiting on background work', () => {
+    const base = fixture('claude');
+    const running = base.agents.find((a) => a.status === 'running')!;
+    const lastAt = T0;
+    const pastThreshold = T0 + 2 * 60 * 60_000;
+    const report: Report = {
+      ...base,
+      events: [],
+      session: { ...base.session, id: 'bg-wait-test', status: 'running', lastActivityAt: pastThreshold, toolOpen: false },
+      agents: [
+        { ...running, id: 'bg-true', parentId: null, status: 'running', lastActivityAt: lastAt, toolOpen: false, backgroundWaiting: true },
+        { ...running, id: 'bg-false', parentId: null, status: 'running', lastActivityAt: lastAt, toolOpen: false, backgroundWaiting: false },
+        { ...running, id: 'bg-omitted', parentId: null, status: 'running', lastActivityAt: lastAt, toolOpen: false },
+        { ...running, id: 'bg-done', parentId: null, status: 'done', endedAt: lastAt, lastActivityAt: lastAt, toolOpen: false, backgroundWaiting: true },
+      ],
+    };
+    const valid = validateReport(report);
+    expect(valid.ok).toBe(true);
+    const bad = validateReport({ ...report, agents: [{ ...running, backgroundWaiting: 'yes' }] });
+    expect(bad).toMatchObject({ ok: false, path: '$.agents[0].backgroundWaiting' });
+
+    const fleet = new Fleet(f, TEST_CONFIG, new Pricing({}), () => pastThreshold);
+    const sid = fleet.ingest(valid.ok ? valid.report : report).sessionId;
+
+    const rows = new Map(f.getAgents(sid).map((a) => [a.id, a]));
+    expect(rows.get('bg-true')?.background_waiting).toBe(1);
+    expect(rows.get('bg-false')?.background_waiting).toBe(0);
+    expect(rows.get('bg-omitted')?.background_waiting).toBe(0);
+    expect(rows.get('bg-done')?.background_waiting).toBe(0);
+
+    const views = new Map(fleet.view(sid)!.agents.map((a) => [a.id, a]));
+    expect(views.get('bg-true')).toMatchObject({ backgroundWaiting: true, stuck: false });
+    expect(views.get('bg-false')).toMatchObject({ backgroundWaiting: false, stuck: true });
+    expect(views.get('bg-omitted')).toMatchObject({ backgroundWaiting: false, stuck: true });
+    expect(views.get('bg-done')).toMatchObject({ backgroundWaiting: false, stuck: false });
+
+    // Ending the session aborts unfinished agents and clears background_waiting.
+    fleet.ingest({ ...report, session: { ...report.session, status: 'done', endReason: 'other' } });
+    expect(f.getAgents(sid).find((a) => a.id === 'bg-true')).toMatchObject({ status: 'aborted', background_waiting: 0 });
   });
 });

@@ -201,6 +201,7 @@ function agentRow(sessionId: string, a: AgentReport, usage: ModelUsage[] | undef
     ended_at: a.endedAt,
     last_activity_at: a.lastActivityAt,
     tool_open: a.toolOpen ? 1 : 0,
+    background_waiting: a.status === 'running' && a.backgroundWaiting ? 1 : 0,
     failure_json: json(a.failure),
     // Its model, and what it used.
     model: a.model,

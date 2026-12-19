@@ -207,6 +207,7 @@ export function agentView(a: AgentRow, provider: ProviderName, pricing: Pricing 
     endedAt: a.ended_at,
     lastActivityAt: a.last_activity_at,
     toolOpen: a.tool_open === 1,
+    backgroundWaiting: a.background_waiting === 1,
     stuck,
     failure: fromJson<Failure>(a.failure_json),
     // What it used.
@@ -341,14 +342,14 @@ function runningBelow(id: string, agents: readonly AgentRow[]): boolean {
   return false;
 }
 
-/** Each agent's view. An agent is stuck by its own family's threshold, and never while one of its asks is open. */
+/** Each agent's view. An agent is stuck by its own family's threshold, and never while one of its asks is open or it waits on background work. */
 function agentViews(input: SessionInput, provider: ProviderName, status: SessionStatusView, now: number, stuck: StuckThresholds): AgentView[] {
   const sessionLive = status === 'running' || status === 'waiting';
   const asking = new Set(input.asks.filter((a) => a.state !== 'closed').map((a) => a.agentId));
   return input.agents.map((a) => {
     const liveness = {
       running: sessionLive && a.status === 'running',
-      waiting: asking.has(a.id),
+      waiting: asking.has(a.id) || a.background_waiting === 1,
       runningUnder: runningBelow(a.id, input.agents),
       lastActivityAt: a.last_activity_at,
       toolOpen: a.tool_open === 1,

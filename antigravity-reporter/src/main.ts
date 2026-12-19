@@ -294,6 +294,14 @@ const underway = (l: Loop, since: number | null): boolean => {
 };
 /** Commands still running after their execution ended: background work. */
 const background = (l: Loop, since: number | null): Step[] => l.steps.filter((s) => s.type === TOOL && s.status === RUNNING && s.idx <= lastEnd(l) && ours(s, since));
+/** Whether a background step is an endless daemon (`run_command` or `schedule` with `IsDaemon: true`), not expected to finish on its own. */
+function isDaemonStep(l: Loop, step: Step): boolean {
+  const d = l.tools.get(step.idx)?.detail;
+  if (!d || (d.tool !== 'run_command' && d.tool !== 'schedule')) return false;
+  return safe(() => (JSON.parse(d.input) as Record<string, unknown>).IsDaemon) === true;
+}
+/** Background work expected to finish (excludes `IsDaemon: true` steps, so an endless daemon never keeps a finished subagent running or masks a stuck state). */
+const hasFiniteBackground = (l: Loop, since: number | null): boolean => background(l, since).some((step) => !isDaemonStep(l, step));
 /** The call a step waits on the person for (a step at 9), or null: its tool and what it asks. */
 const asking = (l: Loop, since: number | null): { tool: string; note: string | null } | null => {
   const s = l.steps.find((x) => x.status === WAITING && ours(x, since));
@@ -311,7 +319,7 @@ function askNote(d: ToolDetail): string | null {
   const arg = one(args.CommandLine ?? args.Path);
   return arg ? `${clip(d.tool, 40)}(${clipFreeText(arg, 117)})` : clip(d.tool, LIMITS.waitNote);
 }
-const working = (l: Loop, since: number | null): boolean => underway(l, since) || asking(l, since) !== null || background(l, since).length > 0;
+const working = (l: Loop, since: number | null): boolean => underway(l, since) || asking(l, since) !== null || hasFiniteBackground(l, since);
 const toolOpen = (l: Loop, since: number | null): boolean => l.steps.some((x) => x.type === TOOL && (x.status === RUNNING || x.status === WAITING) && x.idx > lastEnd(l) && ours(x, since));
 
 // ---- one session: a root conversation and its subagents ------------------------------------------------------------------------
@@ -805,8 +813,9 @@ const countsOf = (l: Loop) => Object.fromEntries([...l.counts].slice(0, LIMITS.t
  */
 function agentReport(s: Session, l: Loop): AgentReport {
   const reason = l.execs.at(-1)?.reason;
+  const since = heldSince(s, l);
   const cut = (working(l, null) && (s.done || !working(l, s.holder.started))) || [...l.tools.values()].some((t) => t.status === CANCELLED && t.detail.t1 === null);
-  const status: AgentStatus = !s.done && working(l, heldSince(s, l)) ? 'running' : cut || reason === USER_CANCELLED ? 'aborted' : reason === FAILED ? 'failed' : 'done';
+  const status: AgentStatus = !s.done && working(l, since) ? 'running' : cut || reason === USER_CANCELLED ? 'aborted' : reason === FAILED ? 'failed' : 'done';
   const parent = l.summary?.parent ?? s.id;
   return {
     id: clip(l.id, LIMITS.id),
@@ -837,7 +846,8 @@ function agentReport(s: Session, l: Loop): AgentReport {
     answerExcerpt: l.answerExcerpt,
     ...(l.activity.length ? { activity: l.activity.map((e) => ({ ...e })) } : {}),
     lastActivityAt: l.lastActivity,
-    toolOpen: status === 'running' && toolOpen(l, heldSince(s, l)),
+    toolOpen: status === 'running' && toolOpen(l, since),
+    backgroundWaiting: status === 'running' && !underway(l, since) && asking(l, since) === null && hasFiniteBackground(l, since),
   };
 }
 

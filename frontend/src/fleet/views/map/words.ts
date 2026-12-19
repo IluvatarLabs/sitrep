@@ -50,7 +50,7 @@ export function agentWords(a: AgentView, kind: StationKind, now: number): StateW
     case "done":
       return { word: STATE_WORD.done, cause: null };
     default:
-      return { word: STATE_WORD.working, cause: null };
+      return { word: STATE_WORD.working, cause: a.status === "running" && a.backgroundWaiting && !a.stuck ? "waiting on background" : null };
   }
 }
 

@@ -21,8 +21,8 @@ const nameOf = (a: AgentView) => a.description.trim() || a.name?.trim() || a.typ
 /** "Sonnet 5.5 high", as the model chip names it; null when no model is reported. */
 const modelOf = (a: AgentView): string | null => (a.model === null && a.modelFamily === "other" ? null : `${familyName(a.modelFamily, a.model)}${a.effort ? ` ${a.effort}` : ""}`);
 
-/** An agent's state word: "stuck" while it runs stuck (server-derived), else its status's. */
-const wordOf = (a: AgentView): string => stationWord(a.stuck ? "stuck" : a.status);
+/** An agent's state word: "stuck" while it runs stuck (server-derived), "waiting on background" while waiting on background work, else its status's. */
+const wordOf = (a: AgentView): string => (a.status === "running" && a.backgroundWaiting && !a.stuck ? "waiting on background" : stationWord(a.stuck ? "stuck" : a.status));
 
 /** "survey adapters · fork · Sonnet 5.5 high · queued · launched by tests": what one square stands for. */
 function squareTitle(a: AgentView, by: AgentView | undefined): string {
