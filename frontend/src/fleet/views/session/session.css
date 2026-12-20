@@ -722,3 +722,27 @@ button.ag-row:hover { background: var(--band); }
 .fl-bars i { width: var(--s1); height: var(--s3); background: var(--rule); }
 .fl-bars i.add { background: var(--line); }
 .fl-bars i.del { background: var(--fail); }
+
+/* The session's Graph (Graph.tsx): the ring and its turns in ink (a running turn in the working colour), calls in the control
+   grey and a failed one red, agents and tools rings of the ground, files small squares; lines neutral and faint, as the Fleet's
+   Graph keeps state on the nodes. Words keep the ground's halo so a line never runs through them. */
+.sg-svg { display: block; margin: 0 auto; font-family: var(--font-ui); background: var(--sheet); cursor: grab; touch-action: none; user-select: none; }
+.sg-ring { fill: none; stroke: var(--ink-2); stroke-width: 1.5; }
+.sg-link { fill: none; stroke: var(--control); stroke-width: 1; stroke-opacity: 0.35; }
+.sg-call { fill: var(--control); }
+.sg-call.is-failed { fill: var(--fail); }
+.sg-turn { fill: var(--ink); }
+.sg-turn.is-running { fill: var(--line); }
+.sg-agent,
+.sg-hub { fill: var(--sheet); stroke: var(--ink-2); stroke-width: 1.5; }
+.sg-file { fill: var(--muted); }
+.sg-svg text { paint-order: stroke; stroke: var(--sheet); stroke-width: 4px; stroke-linejoin: round; font-size: var(--t-xs); fill: var(--muted); }
+.sg-svg .sg-tool { fill: var(--ink); font-weight: 600; }
+.sg-svg .sg-num { font-family: var(--font-mono); }
+.sg-svg [data-row],
+.sg-svg [data-agent] { cursor: pointer; }
+.sg-svg [data-row]:hover,
+.sg-svg [data-agent]:hover { stroke: var(--ink); stroke-width: 2; }
+.sg-zoom { display: flex; gap: var(--s1); margin-left: auto; }
+.sg-zoom .ui-button { min-width: 32px; padding: 0 var(--s2); }
+.sg .tn-gap { padding-left: 0; }

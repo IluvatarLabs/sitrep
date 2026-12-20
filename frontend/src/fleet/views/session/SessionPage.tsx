@@ -1,5 +1,5 @@
 // One session's page (#/s/<id>): its two-line head, what it asks of the owner, its facts and its feedback, its plan as a
-// checklist, then the Timeline, the agent tree or its Turns (its record, once it has one) under one toolbar row, with the changed files in a column beside them that folds away ("—" while
+// checklist, then the Timeline, the agent tree, or its Turns or Graph (its record, once it has one) under one toolbar row, with the changed files in a column beside them that folds away ("—" while
 // they are not reported), and the message box at the foot. Picking a row anywhere on the page shows its detail in the
 // inspector: an agent's, or the main loop's from its own row. A stored
 // session from History opens the same page read-only: no asks, no Rename, no message box.
@@ -22,6 +22,7 @@ import { Unknown } from "../../ui/Unknown";
 import { watchSize } from "../../useWallColumns";
 import { AskCard } from "./AskCard";
 import { FLASH_MS, useWidth } from "./bits";
+import { Graph } from "./Graph";
 import { PageComposer } from "./PageComposer";
 import { SessionHead, SessionNotices } from "./SessionHeader";
 import { Timeline } from "./Timeline";
@@ -29,7 +30,8 @@ import { Turns } from "./Turns";
 import type { SessionEvents } from "./useSessionEvents";
 import "./session.css";
 
-type Mode = "timeline" | "agents" | "turns";
+type Mode = "timeline" | "agents" | "turns" | "graph";
+const MODE_NAME: Record<Mode, string> = { timeline: "Timeline", agents: "Agents", turns: "Turns", graph: "Graph" };
 
 /** Launch order: no column sorts the agents. */
 const LAUNCH_ORDER: AgentSort = { key: null, dir: 1 };
@@ -120,7 +122,7 @@ function useKeepPickInView(page: RefObject<HTMLElement>): void {
   useEffect(() => watchSize(page.current, () => page.current?.querySelector<HTMLElement>(".sv-tl-row.flash, .ag-row.flash, .tn-row.flash")?.scrollIntoView?.({ block: "nearest", inline: "nearest" })), [page]);
 }
 
-/** Timeline, Agents, or Turns while the session has a record: one radio group drawn as the shared segmented control, the first
+/** Timeline, Agents, and Turns and Graph while the session has a record: one radio group drawn as the shared segmented control, the first
  * thing on the toolbar row. */
 function ModeSwitch({ mode, s, onMode }: { mode: Mode; s: SessionView; onMode: (m: Mode) => void }) {
   const name = useId();
@@ -129,7 +131,7 @@ function ModeSwitch({ mode, s, onMode }: { mode: Mode; s: SessionView; onMode: (
     { id: "timeline", label: "Timeline" },
     // The list it opens holds the main loop's row too, so its count does, as the facts' Agents cell counts it.
     { id: "agents", label: `Agents ${s.agents.length + 1}`, title: launchedText(s) },
-    ...(s.record ? [{ id: "turns" as const, label: `Turns ${s.record.turns}` }] : []),
+    ...(s.record ? [{ id: "turns" as const, label: `Turns ${s.record.turns}` }, { id: "graph" as const, label: "Graph" }] : []),
   ];
   return (
     <fieldset className="ui-segment">
@@ -202,8 +204,8 @@ function Page({ fleet, session: s, now, readOnly = false, back, events, step = n
     setLinked(step);
     setMode("turns");
   }, [step]);
-  // Turns is offered only while the session has a record.
-  const mode = chosenMode === "turns" && !s.record ? "timeline" : chosenMode;
+  // Turns and Graph are offered only while the session has a record.
+  const mode = (chosenMode === "turns" || chosenMode === "graph") && !s.record ? "timeline" : chosenMode;
   const feedback = useFeedback(s.id);
   const [order, setOrder] = useState<AgentSort>(LAUNCH_ORDER);
   const [compactsOpen, setCompactsOpen] = useState(false);
@@ -227,7 +229,16 @@ function Page({ fleet, session: s, now, readOnly = false, back, events, step = n
       if (cur.key === key) return { key, dir: cur.dir === 1 ? -1 : 1 };
       return { key, dir: defaultAgentDir(key) };
     });
-  const switcher = <ModeSwitch mode={mode} s={s} onMode={setMode} />;
+  const switcher = (
+    <ModeSwitch
+      mode={mode}
+      s={s}
+      onMode={(m) => {
+        setLinked(null);
+        setMode(m);
+      }}
+    />
+  );
 
   return (
     <div className="sv-page" ref={pageRef}>
@@ -244,11 +255,24 @@ function Page({ fleet, session: s, now, readOnly = false, back, events, step = n
         </section>
       ) : null}
       <div className={bodyClass}>
-        <section className="sv-main" aria-label={mode === "timeline" ? "Timeline" : mode === "agents" ? "Agents" : "Turns"}>
+        <section className="sv-main" aria-label={MODE_NAME[mode]}>
           {mode === "timeline" ? <Timeline s={s} now={now} events={events} eventList={readOnly} sort={order} onSort={setOrder} selected={selected} flash={flash} onAgent={pickHere} lead={switcher} /> : null}
           {mode === "agents" ? <AgentTree s={s} waiting={waitingOn} now={now} sort={order} onSort={onTableSort} selectedAgent={selected} flashAgent={flash} onSelect={pickHere} lead={switcher} /> : null}
           {/* The main loop runs while the session's status says so, as the facts count it (logic.ts sessionCounts); a stored session's never does. */}
           {mode === "turns" ? <Turns s={s} runs={!readOnly && s.status === "running"} step={linked} feedback={feedback} lead={switcher} /> : null}
+          {/* A turn or call pressed on the Graph opens Turns at its row, as a `step=` address does. */}
+          {mode === "graph" ? (
+            <Graph
+              s={s}
+              runs={!readOnly && s.status === "running"}
+              onRow={(id) => {
+                setLinked(id);
+                setMode("turns");
+              }}
+              onAgent={pickHere}
+              lead={switcher}
+            />
+          ) : null}
         </section>
         {files === null ? null : <FilesColumn s={s} folded={folded} onFold={toggleFold} />}
       </div>

@@ -20,8 +20,8 @@ import { ActivityStore } from './activity.js';
 import { RespondStore } from './respond.js';
 import { BUILT_IN, patched, settingsFromEnv, storedPatch, type SettingsChange, type SettingsPatch } from './settings.js';
 import { SseHub } from './sse.js';
-import { family, LIMITS, ROWS_PAGE, TEXT_PREVIEW } from './protocol.js';
-import type { ActivityView, Claim, Delivery, EditableSettings, ExportFormat, Feedback, GitInfo, GroupKey, HistoryGroup, HistoryRow, IssueDetail, IssueView, KeptText, Kpis, MachineInfo, MachineState, MachineView, PriceRowView, RemovedReason, Report, RowsReply, SessionView, StateBody, TraceRow } from './protocol.js';
+import { EDITS_PAGE, family, LIMITS, ROWS_PAGE, TEXT_PREVIEW } from './protocol.js';
+import type { ActivityView, Claim, Delivery, EditableSettings, EditsReply, ExportFormat, Feedback, GitInfo, GroupKey, HistoryGroup, HistoryRow, IssueDetail, IssueView, KeptText, Kpis, MachineInfo, MachineState, MachineView, PriceRowView, RemovedReason, Report, RowsReply, SessionView, StateBody, TraceRow } from './protocol.js';
 import { actuatorExportLines } from './actuatorExport.js';
 import { silentLogger, type Logger } from '../logger.js';
 
@@ -654,6 +654,12 @@ export class Fleet {
     if (at.after !== undefined) return { rows: this.db.rows(id, at, ROWS_PAGE).map(rowView), more: false };
     const rows = this.db.rows(id, at, ROWS_PAGE + 1);
     return { rows: rows.slice(-ROWS_PAGE).map(rowView), more: rows.length > ROWS_PAGE };
+  }
+
+  /** A session's edits from `since` on (FleetDb.sessionEdits): the newest EDITS_PAGE, oldest first; `more`: older ones were left out. */
+  edits(id: string, since: number): EditsReply {
+    const rows = this.db.sessionEdits(id, since, EDITS_PAGE + 1);
+    return { edits: rows.slice(-EDITS_PAGE).map((r) => ({ agentId: r.agent_id, t: r.t, path: r.path })), more: rows.length > EDITS_PAGE };
   }
 
   /** Kept text: one row's whole, or that of the rows started in [from, until), each cut as TEXT_PREVIEW says. */
