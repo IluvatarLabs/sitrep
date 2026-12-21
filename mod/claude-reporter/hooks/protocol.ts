@@ -1423,6 +1423,24 @@ export interface RowsReply {
 }
 export const ROWS_PAGE = 2000;
 
+/** One file a session edited: the loop that edited it (null for the main loop), when (the `edit` event's time: its call's start), and the file's absolute path. */
+export interface SessionEdit {
+  agentId: string | null;
+  t: number;
+  path: string;
+}
+
+/**
+ * GET /sessions/:id/edits?since=<ms>: the session's `edit` events at or after `since`, oldest first, at most EDITS_PAGE of the
+ * newest; `more`: older ones from `since` on were left out. The activity routes leave edits out (FleetDb.listEvents); the
+ * session's Graph draws its files from these.
+ */
+export interface EditsReply {
+  edits: SessionEdit[];
+  more: boolean;
+}
+export const EDITS_PAGE = 10_000;
+
 /** One kept text. GET /sessions/:id/text, signed in: `row=<id>` gives a row's texts whole; `from=<t0>&until=<t0>` those of the rows started in that span, each cut as TEXT_PREVIEW says, `chars` its full length. */
 export interface KeptText {
   rowId: string;

@@ -519,6 +519,13 @@ export function createFleetRouter(fleet: Fleet, { token = null, logger = silentL
     res.json(fleet.rows(req.params.id, { ...(after === null ? {} : { after }), ...(before === null ? {} : { before }) }));
   });
 
+  // The files a session edited, from `since` (ms) on: what its Graph draws them from.
+  router.get('/sessions/:id/edits', viewGate, (req, res) => {
+    const since = time(req.query.since);
+    if (req.query.since !== undefined && req.query.since !== '' && since === null) return refuse(res, 400, 'bad query', '$.query');
+    res.json(fleet.edits(req.params.id, since ?? 0));
+  });
+
   // Kept text: one row's whole (`row`), or the first characters of each text of the rows started in [from, until) (TEXT_PREVIEW).
   router.get('/sessions/:id/text', viewGate, keptGate, (req, res) => {
     const [from, until] = [time(req.query.from), time(req.query.until)];

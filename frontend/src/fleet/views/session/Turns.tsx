@@ -26,7 +26,7 @@ import { agentKindText, agentName } from "./trace";
 const enc = encodeURIComponent;
 
 /** How a turn ended, in the page's words. */
-const END_WORD: Record<TurnEnd, string> = { answer: "answered", aborted: "interrupted", refusal: "refused", error: "failed" };
+export const END_WORD: Record<TurnEnd, string> = { answer: "answered", aborted: "interrupted", refusal: "refused", error: "failed" };
 const PART_LABEL: Record<TextPart, string> = { prompt: "Prompt", message: "Message", thinking: "Thinking", input: "Input", output: "Output" };
 const FINDING_WORD = { correction: "Correction", frustration: "Frustration" } as const;
 /** A finding is something to check, never a state, with the rules' version. */
@@ -93,7 +93,7 @@ interface Rows {
  * The session's rows: its newest page on mount, then, whenever `seq` (the record's newest) passes the newest held, what was
  * stored since, asked again while a full page comes back or the record moved on meanwhile; `earlier` reads the page before.
  */
-function useRows(sessionId: string, seq: number): Rows {
+export function useRows(sessionId: string, seq: number): Rows {
   const [held, setHeld] = useState<Held | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [paging, setPaging] = useState(false);
@@ -224,7 +224,7 @@ function useWholeText(sessionId: string, row: RowView, readsKept: boolean): Load
 
 // ---- turns and their lines -----------------------------------------------------------------------------------------------
 
-interface Turn {
+export interface Turn {
   key: string;
   /** Its `turn` row; null for the rows before the first turn row loaded. */
   head: RowView | null;
@@ -237,7 +237,7 @@ interface Turn {
  * card is keyed by its newest row when it is first seen (`orphans` remembers which), and the turn that holds the row keeps the
  * key once Load earlier brings the turn's own row: the card stays the one it was, open if it was open.
  */
-function turnsOf(rows: readonly RowView[], orphans: Set<string>): Turn[] {
+export function turnsOf(rows: readonly RowView[], orphans: Set<string>): Turn[] {
   const turns: Turn[] = [];
   for (const r of rows) {
     if (r.kind === "turn") turns.push({ key: r.id, head: r, rows: [] });

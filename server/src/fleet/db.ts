@@ -744,6 +744,18 @@ export class FleetDb {
     );
   }
 
+  /** A session's `edit` events at or after `since` (event time): the newest `limit` of them, oldest first. */
+  sessionEdits(sessionId: string, since: number, limit: number): Pick<EditRow, 'agent_id' | 't' | 'path'>[] {
+    return this.all(
+      `SELECT agent_id, t, path FROM (SELECT id, agent_id, t, json_extract(data_json, '$.path') AS path FROM events
+         WHERE session_id = ? AND kind = 'edit' AND t >= ? AND json_extract(data_json, '$.path') IS NOT NULL
+         ORDER BY t DESC, id DESC LIMIT ?) ORDER BY t, id`,
+      sessionId,
+      since,
+      limit,
+    );
+  }
+
   /** A session's `message` events at or after `since` (event time), newest first (ties newest id first), at most `limit`. */
   messagesSince(sessionId: string, since: number, limit: number): EventRow[] {
     return this.all("SELECT * FROM events WHERE session_id = ? AND kind = 'message' AND t >= ? ORDER BY t DESC, id DESC LIMIT ?", sessionId, since, limit);
