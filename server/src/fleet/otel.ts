@@ -8,6 +8,7 @@
 // truncated before validation and storage. A tool call's arguments are always read to be hashed, as a reporter hashes a call's
 // input, and a failed span's status message only to key its issue.
 import { createHash } from 'node:crypto';
+import { redactFreeText } from 'codex-reporter/redact';
 import type { Type } from 'protobufjs/light.js';
 import { serverVersion } from './compat.js';
 import type { SessionRow } from './db.js';
@@ -108,42 +109,14 @@ const GENAI_EVENTS = new Set(['gen_ai.user.message', 'gen_ai.assistant.message',
 /** A model request's operations: the conventions' inference and embeddings, and two older names instrumentations still send. */
 const REQUESTS = new Set(['chat', 'text_completion', 'generate_content', 'realtime_inference', 'embeddings', 'completion', 'generate']);
 
-const REDACT_MARK = '[redacted]';
 const MAX_ROW_TEXT = 20_000;
 const MAX_REDACT_INPUT = 64_000;
 const TEXT_CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
-const PEM_BLOCK = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)/g;
-const URL_CREDS = /\b([a-z][a-z\d+.-]*:\/\/[^\s/:@"'`]+:)([^\s/@"'`]+)(@)/gi;
-const BEARER_OR_BASIC: readonly RegExp[] = [
-  /(\bBearer\s+)[\w.~+/=-]{10,}/gi,
-  /(\bBasic\s+)(?=[A-Za-z+/]*[\d+/=])[A-Za-z\d+/]{8,}={0,2}/gi,
-];
-const SECRET_SHAPES: readonly RegExp[] = [
-  /(?<![A-Za-z\d])sk-ant-[\w-]{10,}/g,
-  /(?<![A-Za-z\d])sk-(?:proj-|svcacct-|admin-)?[\w-]{12,}/g,
-  /\bgh[pousr]_[A-Za-z\d]{16,}/g,
-  /\bgithub_pat_\w{16,}/g,
-  /\bglpat-[\w-]{16,}/g,
-  /\bA[KS]IA[\dA-Z]{16}\b/g,
-  /\bAIza[\w-]{30,}/g,
-  /\bxox[abprs]-[A-Za-z\d-]{10,}/g,
-  /\b[srp]k_live_[A-Za-z\d]{16,}/g,
-  /\bwhsec_[A-Za-z\d]{16,}/g,
-  /\bnpm_[A-Za-z\d]{30,}/g,
-  /\beyJ[\w-]{6,}\.eyJ[\w-]{6,}\.[\w-]{3,}/g,
-];
-const SECRET_KV = /\b((?:password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|authorization)["']?\s*[:=]\s*["']?)([^\s"'&,;}\]]+)/gi;
 
-/** Redacts secret tokens, credentials, private keys and secret key-value assignments from OTel text before storage or FTS5 indexing. */
+/** Redacts secret tokens, credentials, private keys and secret key-value assignments from OTel text before storage or FTS5 indexing, using the reporters' canonical free-text redactor. */
 export function redactOtelText(raw: string): string {
-  let s = raw.length > MAX_REDACT_INPUT ? raw.slice(0, MAX_REDACT_INPUT) : raw;
-  s = s.replace(TEXT_CONTROL, ' ');
-  s = s.replace(PEM_BLOCK, REDACT_MARK);
-  s = s.replace(URL_CREDS, (whole, head: string, pass: string, at: string) => (pass === REDACT_MARK ? whole : `${head}${REDACT_MARK}${at}`));
-  for (const re of BEARER_OR_BASIC) s = s.replace(re, (_m, head: string) => `${head}${REDACT_MARK}`);
-  for (const re of SECRET_SHAPES) s = s.replace(re, REDACT_MARK);
-  s = s.replace(SECRET_KV, (whole, head: string, val: string) => (val === REDACT_MARK ? whole : `${head}${REDACT_MARK}`));
-  return s;
+  const bounded = raw.length > MAX_REDACT_INPUT ? raw.slice(0, MAX_REDACT_INPUT) : raw;
+  return redactFreeText(bounded.replace(TEXT_CONTROL, ' '));
 }
 
 /** Truncates a redacted text part to LIMITS.rowText (20,000 chars + cut-off marker <= 20,100) before validation/storage. */
