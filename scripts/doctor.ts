@@ -344,8 +344,12 @@ async function main(): Promise<number> {
   }
   const machineId = idText?.trim().match(/^[0-9a-f]{8,32}$/)?.[0] ?? null;
   if (serverHere) {
-    const url = localServerUrl({ server: false, bind: null, port: null });
-    if (url) sendsTo(url, 'this machine\'s server', envValue(fs.readFileSync(SERVER_ENV, 'utf8'), 'SITREP_TOKEN'), 'its server.env sets none');
+    try {
+      const url = localServerUrl({ server: false, bind: null, port: null });
+      if (url) sendsTo(url, 'this machine\'s server', envValue(fs.readFileSync(SERVER_ENV, 'utf8'), 'SITREP_TOKEN'), 'its server.env sets none');
+    } catch (err) {
+      bad(`Invalid SITREP_BASE_PATH in ${tilde(SERVER_ENV)}: ${(err as Error).message}`, `fix SITREP_BASE_PATH in ${tilde(SERVER_ENV)}, then ${restart(SERVER)}`);
+    }
   }
   for (const [url, senders] of servers) await checkServer(url, senders, machineId, serverHere);
 

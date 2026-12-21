@@ -15,14 +15,21 @@ self.addEventListener("activate", (event) => {
 // web/public/sw.js:53-57). The payload is the server's { title, body, tag, url }; one tag replaces a session's last notice.
 self.addEventListener("push", (event) => {
   const { title, body, tag, url } = event.data.json();
-  event.waitUntil(self.registration.showNotification(title, { body, tag, data: { url }, icon: "/icon-192.png" }));
+  const icon = new URL("icon-192.png", self.registration.scope).href;
+  event.waitUntil(self.registration.showNotification(title, { body, tag, data: { url }, icon }));
 });
 
 // A tap opens the notice's page: the open window on that page is focused and sent to it, else a new window opens, as ntfy's
 // worker does (sw.js:372-383, 408-418). A window it cannot send (WindowClient.navigate refused) gets a new one instead.
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const target = new URL(event.notification.data?.url ?? "/", self.location.origin);
+  let target;
+  try {
+    target = new URL(event.notification.data?.url || "./", self.registration.scope);
+  } catch {
+    return;
+  }
+  if (target.origin !== self.location.origin || !target.href.startsWith(self.registration.scope)) return;
   event.waitUntil(
     (async () => {
       const windows = await self.clients.matchAll({ type: "window" });

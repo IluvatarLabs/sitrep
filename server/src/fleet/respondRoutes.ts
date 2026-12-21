@@ -139,10 +139,11 @@ export interface SignIns {
   endAll(res: Response): number;
 }
 
-export function signIns(fleet: Fleet, token: string | null): SignIns {
+export function signIns(fleet: Fleet, token: string | null, basePath = ''): SignIns {
+  const cookiePath = `${basePath}${COOKIE_PATH}`;
   const setCookie = (req: Request, res: Response, id: string): void =>
-    void res.cookie(RESPOND_COOKIE, id, { httpOnly: true, sameSite: 'strict', path: COOKIE_PATH, secure: req.secure, maxAge: SIGN_IN_MAX_AGE_MS });
-  const clearCookie = (res: Response): void => void res.clearCookie(RESPOND_COOKIE, { path: COOKIE_PATH });
+    void res.cookie(RESPOND_COOKIE, id, { httpOnly: true, sameSite: 'strict', path: cookiePath, secure: req.secure, maxAge: SIGN_IN_MAX_AGE_MS });
+  const clearCookie = (res: Response): void => void res.clearCookie(RESPOND_COOKIE, { path: cookiePath });
   /** A sign-in's key in the database: bound to the secret it was made under. */
   const keyOf = (id: string): string => digest(`${token ?? ''}\u0000${id}`);
   /** The request's sign-in as stored, whatever its age. */

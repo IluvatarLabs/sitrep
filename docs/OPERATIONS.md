@@ -22,7 +22,7 @@ Contents:
 - [Back up and restore](#back-up-and-restore)
 - [Upgrade](#upgrade)
 - [Codex hook trust](#codex-hook-trust)
-- [Off the LAN](#off-the-lan), and [From a phone](#from-a-phone)
+- [Off the LAN](#off-the-lan), [From a phone](#from-a-phone), and [Under a path prefix](#under-a-path-prefix)
 - [Check a machine](#check-a-machine)
 - [Troubleshooting](#troubleshooting)
 - [Uninstall](#uninstall)
@@ -141,7 +141,8 @@ Machines run it so, in the machine's own clone.
 **Which URL the local reporters get.** With `--url`, every reporter set up in that run uses it. Without it, on a
 machine with a server config (`--server` in this run, or `~/.sitrep/server.env` already there), every run that sets up
 the reporters points them at that server, replacing a saved URL. The host is this run's `--bind`, else the saved
-`HOST`, else `127.0.0.1`; the port is this run's `--port`, else the saved `PORT`, else `7487`. `--bind` and `--port`
+`HOST`, else `127.0.0.1`; the port is this run's `--port`, else the saved `PORT`, else `7487`; and any saved
+`SITREP_BASE_PATH` is appended. `--bind` and `--port`
 set where the server listens, so the install refuses them without `--server`; to point the reporters at a server, use `--url`. A server
 bound to `0.0.0.0` or `::` is reached at `127.0.0.1`. One bound to a specific address (`localhost`, `::1`, any `127.x`,
 or a LAN address such as `192.0.2.10`) is reached at that address (an IPv6 address in brackets). On a machine without
@@ -663,6 +664,7 @@ already in the environment, such as one from the service's `server.env`, wins ov
 | `SITREP_TOKEN` | none (the install makes one) | The admin secret: reporters send it in `X-Sitrep-Token`, and you sign in with it to answer sessions. Empty turns auth off: reports are taken from anyone and nothing can be answered. The server warns at start about one shorter than 24 characters |
 | `SITREP_DB` | `<repository>/data/sitrep.sqlite` (the install sets `~/.sitrep/data/sitrep.sqlite`) | The SQLite database (WAL mode: `-wal` and `-shm` files sit beside it) |
 | `SITREP_ALLOWED_HOSTS` | empty | Host names other machines type, comma-separated. `localhost`, `::1`, `127.x.x.x` and the `HOST` address always work; with `HOST=0.0.0.0` any IP address does |
+| `SITREP_BASE_PATH` | empty (root `/`) | Mount the entire server under a sub-path behind a pass-through reverse proxy, such as `/sitrep` ([Under a path prefix](#under-a-path-prefix)). Leading `/`, at most 128 characters, clean path segments only; an invalid value stops the server at start |
 | `SITREP_RESPOND` | `on` | Whether sessions can be answered from the dashboard. `on` or `off` (also `true`/`false`, `1`/`0`); any other value stops the server at start. Answering also needs the activity feed on |
 | `SITREP_ACTIVITY_FEED` | `on` | Whether the live activity feed is asked for. Same values as above |
 | `SITREP_TRACE` | `on` | Whether the server keeps [the record](#the-record) of turns, model requests and tool calls. Off, reporters send none, and sessions from then on have no record. Same values as above; the default for the switch in Settings |
@@ -1007,6 +1009,59 @@ three. The server trusts those headers only from loopback. Behind such a proxy i
 the sign-in lockout and its log) and that the page came over HTTPS (the sign-in cookie is then `Secure`). A proxy that
 passed a client's own `X-Forwarded-Proto` through would let that client claim HTTPS. A proxy that connects to the
 server's LAN address is an ordinary client: the page works, and every phone shares the proxy's address.
+
+### Under a path prefix
+
+To share one hostname with another service — for example on Tailscale Serve, where each machine has one
+`<machine>.<tailnet>.ts.net` name — mount SITREP under a sub-path by setting `SITREP_BASE_PATH` in
+`~/.sitrep/server.env` and forwarding that prefix intact (pass-through, without stripping it):
+
+1. **Configure the server:** set `SITREP_BASE_PATH=/sitrep` and add the proxy's public hostname to
+   `SITREP_ALLOWED_HOSTS` in `~/.sitrep/server.env`, then restart the server. SITREP then serves only under `/sitrep/`
+   (with `301` from `/sitrep` to `/sitrep/` and `404` outside `/sitrep`). It never reads `X-Forwarded-Prefix`.
+2. **Pass the prefix through in the reverse proxy:**
+
+   - **Tailscale Serve** (note the `/sitrep` on the target URL so Tailscale forwards the prefix instead of stripping it):
+
+     ```sh
+     tailscale serve --bg --set-path /sitrep http://127.0.0.1:7487/sitrep
+     ```
+
+   - **nginx** (omit the trailing slash on `proxy_pass` so nginx forwards `/sitrep/...` intact; keep `proxy_buffering off`
+     and `Connection ""` for the SSE stream):
+
+     ```nginx
+     location = /sitrep {
+         return 301 /sitrep/$is_args$args;
+     }
+
+     location /sitrep/ {
+         proxy_pass http://127.0.0.1:7487;
+         proxy_http_version 1.1;
+         proxy_set_header Host $http_host;
+         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+         proxy_set_header X-Forwarded-Proto $scheme;
+         proxy_set_header Connection "";
+         proxy_buffering off;
+     }
+     ```
+
+   - **Caddy:**
+
+     ```caddyfile
+     @sitrep path /sitrep /sitrep/*
+     handle @sitrep {
+         reverse_proxy 127.0.0.1:7487
+     }
+     ```
+
+3. **Point reporters at the prefixed URL:** pass `--url https://<host>/sitrep` (or re-run
+   `npx tsx scripts/install.ts --apply` on the server machine itself, which reads `SITREP_BASE_PATH` from `server.env`).
+   Add a machine in the dashboard already includes `/sitrep` in its commands and MCP URL.
+
+> [!NOTE]
+> Prefer a dedicated subdomain when available; only share an origin under a sub-path with apps you trust equally.
+> Browsers share `localStorage`, service worker origin rules, and same-origin privileges across paths on the same host.
 
 ## Check a machine
 

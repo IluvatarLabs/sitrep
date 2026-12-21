@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { noticeWhere } from "../../../server/src/fleet/protocol";
 import { hashFor } from "../route";
+import { BASE_PATH, withBase } from "./base";
 import { providerInfo } from "./provider";
 import { readJson, writeJson } from "./storage";
 import { needsYou } from "./states";
@@ -42,7 +43,7 @@ export function useTitleCount(title: string, count: number): void {
     document.title = count > 0 ? `(${count}) ${title}` : title;
     const link = document.querySelector<HTMLLinkElement>('link[rel~="icon"]');
     if (!link) return;
-    const original = link.getAttribute("href") ?? "/favicon.svg";
+    const original = link.getAttribute("href") ?? withBase("/favicon.svg");
     if (count > 0) link.setAttribute("href", badgeIcon(count));
     return () => link.setAttribute("href", original);
   }, [title, count]);
@@ -142,7 +143,7 @@ export function useNotifications(on: boolean, ready: boolean, sessions: Record<s
         // Chrome on Android allows notices only from a service worker (the constructor always throws there): shown through
         // the worker's registration, whose tap (public/sw.js notificationclick) opens the page as onclick does.
         // With none (plain HTTP has none) the notice is dropped; the title count still works.
-        const data = { url: id ? `/${hashFor("session", id)}` : "/" };
+        const data = { url: id ? `${BASE_PATH}/${hashFor("session", id)}` : `${BASE_PATH}/` };
         if ("serviceWorker" in navigator) void navigator.serviceWorker.getRegistration().then((r) => r?.showNotification(alert.title, { body: alert.body, tag: alert.key, data }));
       }
     }

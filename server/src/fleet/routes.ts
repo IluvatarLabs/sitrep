@@ -20,6 +20,7 @@ import { localDay } from './days.js';
 import { createAdminRouter } from './adminRoutes.js';
 import { formatSse } from './sse.js';
 import { silentLogger, type Logger } from '../logger.js';
+import { parseBasePath } from '../basePath.js';
 
 /** The server's own facts that Settings shows read-only; the start-up code fills them in. */
 export type ServerFacts = Pick<SettingsBody['about'], 'host' | 'port' | 'allowedHosts' | 'logLevel'>;
@@ -35,6 +36,8 @@ export interface FleetRouterOptions {
   onSignIn?: express.RequestHandler;
   /** The bind address, port, allowed hosts and log level, for Settings. */
   server?: ServerFacts;
+  /** Optional mounted sub-path (e.g. `/sitrep`), normalized without trailing slash; empty at root. */
+  basePath?: string;
 }
 
 export const BODY_LIMIT = '512kb';
@@ -256,8 +259,9 @@ function isNonClaudeLogs(body: unknown): boolean {
 /** Settings' server facts when the start-up code gives none (tests). */
 const NO_SERVER_FACTS: ServerFacts = { host: '', port: 0, allowedHosts: [], logLevel: '' };
 
-export function createFleetRouter(fleet: Fleet, { token = null, logger = silentLogger, lockout, onSignIn, server = NO_SERVER_FACTS }: FleetRouterOptions = {}): Router {
+export function createFleetRouter(fleet: Fleet, { token = null, logger = silentLogger, lockout, onSignIn, server = NO_SERVER_FACTS, basePath = '' }: FleetRouterOptions = {}): Router {
   const router = Router();
+  const prefix = parseBasePath(basePath);
   const reportJson = express.json({ limit: BODY_LIMIT, type: JSON_TYPES });
 
   /** The refused reports, newest first, at most MAX_REFUSALS; Machines lists them with the refused exports (GET /refusals). */
@@ -305,7 +309,7 @@ export function createFleetRouter(fleet: Fleet, { token = null, logger = silentL
     };
   const requireToken = tokenCheck();
 
-  const signIn = signIns(fleet, token);
+  const signIn = signIns(fleet, token, prefix);
   /**
    * The sign-in to view: while `requireSignInToView` is on, a browser read without a live sign-in is refused before anything is
    * read or a stream opens. A request carrying the admin secret in TOKEN_HEADER passes too, as the reporters' routes take it (the
@@ -460,7 +464,7 @@ export function createFleetRouter(fleet: Fleet, { token = null, logger = silentL
   // its Origin rule, met by the server's own (no Origin passes, another host's is refused); then the sign-in to view.
   const mcpLimiter = rateLimit({ windowMs: 60_000, limit: 60, standardHeaders: 'draft-7', legacyHeaders: false, message: { ok: false, error: 'too many requests', path: '$' } });
   const originCheck: RequestHandler = (req, res, next) => (fromThisOrigin(req) ? next() : refuse(res, 403, 'refused: not sent by this dashboard', '$'));
-  router.all('/mcp', mcpLimiter, originCheck, viewGate, mcpRoute(fleet, logger));
+  router.all('/mcp', mcpLimiter, originCheck, viewGate, mcpRoute(fleet, logger, prefix));
 
   router.get('/stream', viewGate, (req, res) => {
     res.status(200);
@@ -596,7 +600,7 @@ export function createFleetRouter(fleet: Fleet, { token = null, logger = silentL
   router.get('/refusals', viewGate, (_req, res) => void res.json({ refusals: [...refusals, ...telemetryRefusals.values()].sort((a, b) => b.at - a.at).slice(0, MAX_REFUSALS) }));
 
   // The notices follow every session broadcast (Fleet.broadcastSession) and are subscribed through the browser's routes.
-  const push = new PushSender(fleet, token, logger);
+  const push = new PushSender(fleet, token, logger, prefix);
   fleet.push = push;
   const access = mountRespondRoutes(router, { fleet, token, logger, lockout: lockout ?? new Lockout(fleet.now), onSignIn, requireToken, identityOf, signIns: signIn, push });
   // ADMIN_BASE, below the /api/fleet mount.

@@ -4,6 +4,7 @@
 import { useEffect, useId, useState } from "react";
 import type { SettingsBody } from "../../../../../server/src/fleet/protocol";
 import { IconCheck } from "../../components/Icons";
+import { APP_ORIGIN } from "../../base";
 import { providerInfo } from "../../provider";
 import type { MachineView } from "../../types";
 import { Panel } from "../../ui/Panel";
@@ -40,7 +41,7 @@ export function AddMachine({ machines, onClose }: { machines: readonly MachineVi
   const [known] = useState(() => new Set(machines.map((m) => m.id)));
   const arrived = machines.find((m) => !known.has(m.id));
   const { claude, codex, antigravity, opencode, pi } = picked;
-  const origin = window.location.origin;
+  const origin = APP_ORIGIN;
   return (
     <Panel modal title="Add a machine" titleId={titleId} onClose={onClose} className="mc-add">
       <div className="mc-add-body">

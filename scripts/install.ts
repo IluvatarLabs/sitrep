@@ -21,6 +21,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 // The release's manifest, for the version this script gives as its own when it connects to Codex.
 import release from '../package.json' with { type: 'json' };
+import { parseBasePath, parseServerUrl } from '../server/src/basePath.ts';
+export { parseServerUrl };
 
 const HELP = `install: set up the SITREP server and this machine's reporters.
 
@@ -50,11 +52,13 @@ server):
                     reporter from this clone in every Pi session; its config ~/.sitrep/pi-reporter.env
 
 Options:
-  --url URL         The server URL the reporters send to. Without it, on a machine with a server config (--server in
+  --url URL         The server URL the reporters send to (may include a path prefix, such as
+                    https://host.example/sitrep). Without it, on a machine with a server config (--server in
                     this run, or ~/.sitrep/server.env), the reporters are set to that server's address on
                     every run: host = --bind, else the saved HOST, else 127.0.0.1 (0.0.0.0 and :: mean 127.0.0.1; any
-                    other address as given); port = --port, else the saved PORT, else 7487. On a machine without one,
-                    a reporter keeps the URL it has, and a new one sends to http://127.0.0.1:7487
+                    other address as given); port = --port, else the saved PORT, else 7487; path = the saved
+                    SITREP_BASE_PATH, if any. On a machine without one, a reporter keeps the URL it has, and a new
+                    one sends to http://127.0.0.1:7487
   --bind ADDR       Where the server listens (default 127.0.0.1; 0.0.0.0 lets other machines report). With --server only
   --port N          The server's port (default 7487). With --server only
   --token-stdin     Read the server's admin secret for the reporters from stdin. Without it the reporters use the
@@ -98,6 +102,7 @@ export const OTEL_HELPER = path.join(REPO_ROOT, 'scripts', 'claude-otel-headers.
 const KEYS = {
   serverHost: 'HOST',
   serverPort: 'PORT',
+  serverBasePath: 'SITREP_BASE_PATH',
   serverToken: 'SITREP_TOKEN',
   serverDb: 'SITREP_DB',
   reporterUrl: 'CODEX_REPORTER_SERVER_URL',
@@ -509,10 +514,10 @@ function reporterSecret(o: InstallOptions, newServerSecret: string | null): stri
 
 /**
  * Where this machine's server listens after this run, as a URL its own reporters reach; null when the machine has no
- * server config. server.env decides: this run's --bind and --port over its saved HOST and PORT, else the server's own
- * defaults (server/src/index.ts). 0.0.0.0 and :: listen on every address, so 127.0.0.1 reaches them; a server bound to
- * any other address listens only there (one on ::1 refuses 127.0.0.1; Node may bind localhost to ::1), so that address
- * is used as given, an IPv6 one in brackets.
+ * server config. server.env decides: this run's --bind and --port over its saved HOST and PORT, plus its saved
+ * SITREP_BASE_PATH (validated loudly), else the server's own defaults (server/src/index.ts). 0.0.0.0 and :: listen on
+ * every address, so 127.0.0.1 reaches them; a server bound to any other address listens only there (one on ::1 refuses
+ * 127.0.0.1; Node may bind localhost to ::1), so that address is used as given, an IPv6 one in brackets.
  */
 export function localServerUrl(o: Pick<InstallOptions, 'server' | 'bind' | 'port'>): string | null {
   const exists = fs.existsSync(SERVER_ENV);
@@ -520,8 +525,9 @@ export function localServerUrl(o: Pick<InstallOptions, 'server' | 'bind' | 'port
   const saved = exists ? fs.readFileSync(SERVER_ENV, 'utf8') : '';
   const host = (o.bind ?? envValue(saved, KEYS.serverHost)) || '127.0.0.1';
   const port = o.port !== null ? String(o.port) : envValue(saved, KEYS.serverPort) || '7487';
+  const basePath = parseBasePath(envValue(saved, KEYS.serverBasePath) ?? undefined);
   const reach = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host.includes(':') ? `[${host}]` : host;
-  return `http://${reach}:${port}`;
+  return `http://${reach}:${port}${basePath}`;
 }
 
 /** Whether this machine's Claude Code has `plugin` installed, from `claude plugin list --json` (read only); null when it cannot tell. */
@@ -1268,8 +1274,7 @@ function readArgs(argv: string[]): (InstallOptions & { apply: boolean; tokenStdi
     },
   });
   if (v.help) return 'help';
-  const url = v.url === undefined ? null : v.url.replace(/\/+$/, '');
-  if (url !== null && !/^https?:\/\/[^\s/]+$/.test(url)) throw new Error(`--url must be http:// or https:// and a host, such as http://192.0.2.10:7487, not "${url}"`);
+  const url = v.url === undefined ? null : parseServerUrl(v.url);
   const port = v.port === undefined ? null : Number(v.port);
   if (port !== null && (!Number.isInteger(port) || port < 1 || port > 65535)) throw new Error('--port must be a whole number from 1 to 65535');
   const server = Boolean(v.server);
@@ -1304,7 +1309,14 @@ async function main(): Promise<number> {
     o.secret = secret;
   }
   if (o.found) console.log(`install: no component named, so the reporters installed on this machine: ${reporterNames(o)}.`);
-  return runPlan(installPlan(o), o.apply, 'install');
+  let steps: Step[];
+  try {
+    steps = installPlan(o);
+  } catch (err) {
+    console.error(`install: ${(err as Error).message}`);
+    return 2;
+  }
+  return runPlan(steps, o.apply, 'install');
 }
 
 const invokedDirectly = (() => {

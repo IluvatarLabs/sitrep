@@ -12,6 +12,7 @@ import { NotifyToggle } from "../../components/NotifyToggle";
 import { ThemePicker } from "../../components/ThemePicker";
 import { UpdateEveryPicker } from "../../components/UpdateEveryPicker";
 import { adminApi, type SettingsPatch } from "../../respondApi";
+import { BASE_PATH } from "../../base";
 import { MOTIONS, readMotion, setMotion, type MotionChoice } from "../../shell/useMotion";
 import type { FleetState } from "../../store";
 import { Dots } from "../../ui/Dots";
@@ -538,7 +539,7 @@ function BrowserRows({ browser, about, topBar }: { browser: BrowserPrefs; about:
       <ThemePicker theme={browser.theme} />
       <MotionPicker />
       <NotifyToggle availability={browser.notify.availability} onToggle={browser.notify.toggle} />
-      {browser.notify.availability === "insecure" && about ? <Command label={`Tunnel, then open localhost:${about.port}`} text={tunnelCommand(about.host, about.port, window.location.hostname)} /> : null}
+      {browser.notify.availability === "insecure" && about ? <Command label={`Tunnel, then open localhost:${about.port}${BASE_PATH}`} text={tunnelCommand(about.host, about.port, window.location.hostname)} /> : null}
       <UpdateEveryPicker every={browser.every} onChange={browser.onEvery} />
       <UpdateEveryPicker label="Activity feed every" choices={EVERY_CHOICES} every={feedEvery} onChange={onFeedEvery} />
       <Keys topBar={topBar} />

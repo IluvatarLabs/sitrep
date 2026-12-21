@@ -2,6 +2,7 @@
 // browser's push notices, and the signed-in owner's admin actions. Each carries the cross-site header and the sign-in cookie,
 // an HttpOnly cookie the page never sees; the secret typed into the form is sent once and never kept.
 import { ADMIN_BASE, type Claim, type EditableSettings, type ExportFormat, type Feedback, type IssueView, type PushKeyReply, type SettingsBody } from "../../../server/src/fleet/protocol";
+import { withBase } from "./base";
 import type { AskDetail, DashboardCommand, RespondMe } from "./types";
 
 /** A header a page on another site cannot send without a preflight; every change carries it. */
@@ -9,7 +10,8 @@ export const RESPOND_HEADER = "X-Sitrep-Respond";
 /** The name a sign-in takes when none is typed, and the one shown for a sign-in that carries none. */
 export const ADMIN_NAME = "Admin";
 
-const RESPOND = "/api/fleet/respond";
+const RESPOND = withBase("/api/fleet/respond");
+const ADMIN = withBase(ADMIN_BASE);
 
 /** The server said no: its status and its JSON body ({} when it sent none). The message is the body's `error`. */
 class RespondError extends Error {
@@ -76,28 +78,28 @@ export type SettingsPatch = {
 
 /** The owner's actions under ADMIN_BASE (protocol.ts lists them), signed in, through the same request as the answers. */
 export const adminApi = {
-  saveSettings: (patch: SettingsPatch) => send<SettingsBody>("PUT", `${ADMIN_BASE}/settings`, patch),
-  removeMachine: (machineId: string) => send<{ removed: string[] }>("DELETE", `${ADMIN_BASE}/machines/${enc(machineId)}`),
-  removeSilent: () => send<{ removed: string[] }>("POST", `${ADMIN_BASE}/machines/remove-silent`),
-  deleteSession: (sessionId: string) => send<{ ok: true }>("DELETE", `${ADMIN_BASE}/sessions/${enc(sessionId)}`),
+  saveSettings: (patch: SettingsPatch) => send<SettingsBody>("PUT", `${ADMIN}/settings`, patch),
+  removeMachine: (machineId: string) => send<{ removed: string[] }>("DELETE", `${ADMIN}/machines/${enc(machineId)}`),
+  removeSilent: () => send<{ removed: string[] }>("POST", `${ADMIN}/machines/remove-silent`),
+  deleteSession: (sessionId: string) => send<{ ok: true }>("DELETE", `${ADMIN}/sessions/${enc(sessionId)}`),
   /** A display name for the dashboard only; null goes back to the reported one. */
-  rename: (sessionId: string, name: string | null) => send<{ ok: true }>("PUT", `${ADMIN_BASE}/sessions/${enc(sessionId)}/name`, { name }),
+  rename: (sessionId: string, name: string | null) => send<{ ok: true }>("PUT", `${ADMIN}/sessions/${enc(sessionId)}/name`, { name }),
   /** A plain link downloads it: a GET needs only the cookie. */
-  backupUrl: `${ADMIN_BASE}/backup`,
+  backupUrl: `${ADMIN}/backup`,
   /** History's range and filter as JSONL (raw by default, or an Actuator dataset format), a plain cookie-authenticated link. */
   exportUrl: (query: string, format: ExportFormat = "raw") => {
     const params = new URLSearchParams(query);
     if (format !== "raw") params.set("format", format);
     const qs = params.toString();
-    return qs ? `${ADMIN_BASE}/export?${qs}` : `${ADMIN_BASE}/export`;
+    return qs ? `${ADMIN}/export?${qs}` : `${ADMIN}/export`;
   },
   /** Feedback on a session, or on one of its rows (`rowId`); a number is a score, anything else a value. */
   addFeedback: (sessionId: string, body: { rowId?: string; key: string; score?: number; value?: string; comment?: string }) =>
-    send<{ ok: true; feedback: Feedback }>("POST", `${ADMIN_BASE}/sessions/${enc(sessionId)}/feedback`, body),
-  removeFeedback: (id: number) => send<{ ok: true }>("DELETE", `${ADMIN_BASE}/feedback/${id}`),
+    send<{ ok: true; feedback: Feedback }>("POST", `${ADMIN}/sessions/${enc(sessionId)}/feedback`, body),
+  removeFeedback: (id: number) => send<{ ok: true }>("DELETE", `${ADMIN}/feedback/${id}`),
   /** First claim wins; a 409 names who holds it (RespondError body `claim`). */
-  claimSession: (sessionId: string) => send<{ ok: true; claim: Claim }>("POST", `${ADMIN_BASE}/sessions/${enc(sessionId)}/claim`),
-  claimIssue: (key: string) => send<{ ok: true; issue: IssueView }>("POST", `${ADMIN_BASE}/issues/${enc(key)}/claim`),
-  closeIssue: (key: string, as: "resolved" | "flagged", reason: string) => send<{ ok: true; issue: IssueView }>("POST", `${ADMIN_BASE}/issues/${enc(key)}/close`, reason ? { as, reason } : { as }),
-  reopenIssue: (key: string) => send<{ ok: true; issue: IssueView }>("POST", `${ADMIN_BASE}/issues/${enc(key)}/reopen`),
+  claimSession: (sessionId: string) => send<{ ok: true; claim: Claim }>("POST", `${ADMIN}/sessions/${enc(sessionId)}/claim`),
+  claimIssue: (key: string) => send<{ ok: true; issue: IssueView }>("POST", `${ADMIN}/issues/${enc(key)}/claim`),
+  closeIssue: (key: string, as: "resolved" | "flagged", reason: string) => send<{ ok: true; issue: IssueView }>("POST", `${ADMIN}/issues/${enc(key)}/close`, reason ? { as, reason } : { as }),
+  reopenIssue: (key: string) => send<{ ok: true; issue: IssueView }>("POST", `${ADMIN}/issues/${enc(key)}/reopen`),
 };
