@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { MACHINE_QUIET_MS, type MachineState, type RefusalView } from "../../../../../server/src/fleet/protocol";
 import { ADD_MACHINE_HASH, hashFor, wantsAddMachine } from "../../../route";
 import { IconChevron, osLogo } from "../../components/Icons";
+import { APP_ORIGIN } from "../../base";
 import { fmtAge, fmtClock, fmtDay, plural } from "../../format";
 import { sharedNames, shortId } from "../../groups";
 import { providerInfo } from "../../provider";
@@ -462,7 +463,7 @@ export function MachinesView({ fleet, now, refusals, scope = null }: ViewProps) 
         <section className="mc-sec">
           <Refused title="refused, no machine" rows={unattributed} now={now} />
           {unattributed.some((r) => r.status === 401) ? (
-            <Command label="Install again with the admin secret" note="paste the admin secret, then Ctrl-D" text={reinstallCommand(window.location.origin)} />
+            <Command label="Install again with the admin secret" note="paste the admin secret, then Ctrl-D" text={reinstallCommand(APP_ORIGIN)} />
           ) : null}
         </section>
       ) : null}

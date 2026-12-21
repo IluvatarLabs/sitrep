@@ -6,6 +6,7 @@ import react from "@vitejs/plugin-react";
 const apiTarget = `http://127.0.0.1:${process.env.PORT ?? "7487"}`;
 
 export default defineConfig({
+  base: "./",
   plugins: [react()],
   // Two pages, Vite's multi-page app: the dashboard, and the phone page at /phone/, its own entry so its
   // manifest never sits in the dashboard's head. On Vite 8 `rollupOptions` is a deprecated alias of `rolldownOptions`.

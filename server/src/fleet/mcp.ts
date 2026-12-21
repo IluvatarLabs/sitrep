@@ -145,7 +145,7 @@ function sessionDetail(fleet: Fleet, link: (id: string) => string, id: string): 
  * serves the tools paid their memory; the handler is built once, then. A failed load fails that request and
  * every later one, through `next` to the router's error handler (Express 4 passes a rejection on only that way): a 500, logged.
  */
-export function mcpRoute(fleet: Fleet, logger: Logger): RequestHandler {
+export function mcpRoute(fleet: Fleet, logger: Logger, basePath = ''): RequestHandler {
   const onerror = (error: Error): void => logger.warn(`sitrep: mcp: ${error.message}`);
   /** A tool's answer; an exception in it is "internal error" to the caller and its message in the log. */
   const guarded = (read: () => CallToolResult): CallToolResult => {
@@ -195,7 +195,7 @@ export function mcpRoute(fleet: Fleet, logger: Logger): RequestHandler {
   };
   let node: ReturnType<typeof load> | undefined;
   return (req, res, next) => {
-    req.headers[ORIGIN_HEADER] = `${req.protocol}://${req.get('host') ?? ''}`;
+    req.headers[ORIGIN_HEADER] = `${req.protocol}://${req.get('host') ?? ''}${basePath}`;
     (node ??= load())
       .then((handle) => handle(req, res).catch((err: unknown) => onerror(err instanceof Error ? err : new Error(String(err)))))
       .catch(next);

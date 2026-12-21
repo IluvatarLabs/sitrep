@@ -59,6 +59,7 @@ export class PushSender {
     private readonly fleet: Fleet,
     private readonly token: string | null,
     private readonly logger: Logger,
+    private readonly basePath = '',
   ) {
     // A new admin secret ended every sign-in by no longer matching it, though their rows stay; the subscriptions bound to the old
     // secret go now, and with no secret every one does.
@@ -130,7 +131,7 @@ export class PushSender {
     try {
       const devices = this.fleet.db.pushSubscriptions(this.fleet.now() - SIGN_IN_MAX_AGE_MS);
       if (devices.length === 0) return;
-      const payload = JSON.stringify({ title: 'Needs you', body: `${view.name}\n${noticeWhere(view)}`, tag: `you:${view.id}`, url: `/phone/#/s/${encodeURIComponent(view.id)}` });
+      const payload = JSON.stringify({ title: 'Needs you', body: `${view.name}\n${noticeWhere(view)}`, tag: `you:${view.id}`, url: `${this.basePath}/phone/#/s/${encodeURIComponent(view.id)}` });
       const { sendNotification } = await import('web-push');
       const { publicKey, privateKey } = await this.keys();
       const options = { ...SEND, vapidDetails: { subject: SUBJECT, publicKey, privateKey } };

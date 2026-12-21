@@ -10,10 +10,11 @@
 // through, or a new `attempt` (after signing in), starts over.
 import { useEffect, useReducer, useState } from "react";
 import { VIEW_GATED } from "../../../server/src/fleet/protocol";
+import { withBase } from "./base";
 import { fleetReducer, initialState, type FleetAction, type FleetState } from "./store";
 import type { ActivityView, Kpis, MachineView, RemovedReason, SessionView, StateBody } from "./types";
 
-export const FLEET_BASE = "/api/fleet";
+export const FLEET_BASE = withBase("/api/fleet");
 const SILENCE_MS = 6000;
 const RECONNECT_MS = 2000;
 /** The window event a read refused by the view gate raises, wherever it was made. */

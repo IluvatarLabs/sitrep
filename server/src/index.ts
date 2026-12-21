@@ -1,22 +1,18 @@
 // Server start-up: configuration from the environment and an optional .env file at the repository
 // root, the database, the fleet, the sweeper, the routes, the built UI, and a clean shutdown.
 import { config as loadEnv } from 'dotenv';
-import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import express from 'express';
-import rateLimit from 'express-rate-limit';
 import { FleetDb, openDb } from './fleet/db.js';
 import { configFromEnv, Fleet } from './fleet/fleet.js';
-import { createFleetRouter } from './fleet/routes.js';
 import { loadPricing } from './fleet/pricing.js';
 import { startSweeper } from './fleet/sweeper.js';
 import { REPORTER_SUPPORT } from './fleet/compat.js';
-import { createRouter } from './routes.js';
 import { createLogger, parseLevel } from './logger.js';
-import { inlineScriptHashes, securityHeaders } from './securityHeaders.js';
-import { hostCheck, parseAllowedHosts } from './hostCheck.js';
+import { parseAllowedHosts } from './hostCheck.js';
 import { createPlainHttpWatch } from './plainHttp.js';
+import { parseBasePath } from './basePath.js';
+import { createApp } from './app.js';
 
 // This file runs from server/src (tsx) or server/dist (built), both two levels below the repository root.
 const REPO_ROOT = path.join(import.meta.dirname, '..', '..');
@@ -33,6 +29,7 @@ const PRICE_SNAPSHOT_PATH = path.join(REPO_ROOT, 'server', 'model_prices_and_con
 const TOKEN = env.SITREP_TOKEN || null;
 const LOG_LEVEL = parseLevel(env.SITREP_LOG_LEVEL) ?? 'info';
 const ALLOWED_HOSTS = parseAllowedHosts(env.SITREP_ALLOWED_HOSTS);
+const BASE_PATH = parseBasePath(env.SITREP_BASE_PATH);
 
 const logger = createLogger({ level: LOG_LEVEL, secrets: TOKEN ? [TOKEN] : [] });
 // A short hand-set secret can be guessed. Never print the secret.
@@ -49,40 +46,24 @@ const fleet = new Fleet(new FleetDb(openDb(DB_PATH)), fleetConfig, pricing, Date
 if (fleet.settings.requireSignInToView && !TOKEN) logger.warn('sitrep: requireSignInToView is on but SITREP_TOKEN is not set, so nobody can sign in to view');
 const stopSweeper = startSweeper(fleet, logger);
 
-const app = express();
-app.disable('x-powered-by');
-// A TLS proxy on this machine (Tailscale Serve) names the client's address and protocol in X-Forwarded-For and
-// X-Forwarded-Proto, which only a loopback peer is trusted to set (Express's 'loopback' preset: 127.0.0.0/8 and ::1). The sign-in
-// cookie's Secure, the plain-HTTP note, the lockout and the limiters then follow the client; any other peer is the client.
-app.set('trust proxy', 'loopback');
-const frontendDist = path.join(REPO_ROOT, 'frontend', 'dist');
-const pagePath = path.join(frontendDist, 'index.html');
-// The inline scripts of both built pages, the dashboard and the phone page, each allowed whatever it holds.
-const pageScripts = [...new Set([pagePath, path.join(frontendDist, 'phone', 'index.html')].flatMap((page) => pageScriptHashes(page)))];
 // Signing in works whenever there is an admin secret, so the plain-HTTP warning follows the secret, not the answering switch.
 const plainHttp = createPlainHttpWatch({ bind: HOST, signInOn: TOKEN !== null, logger });
-// First, ahead of every route: a name that is not ours is a page on another site rebound to this address.
-app.use(hostCheck({ bind: HOST, allowed: ALLOWED_HOSTS, logger }));
-app.use(securityHeaders(pageScripts));
 const server = { host: HOST, port: PORT, allowedHosts: ALLOWED_HOSTS, logLevel: LOG_LEVEL };
-app.use('/api/fleet', createFleetRouter(fleet, { token: TOKEN, logger, onSignIn: plainHttp.onSignIn, server }));
-app.use(createRouter());
-
-// The install script a new machine pipes to sh: this clone's own copy, so Add a machine's line works the day the
-// server is deployed, as Rancher and Teleport give their agents' installs from the server they join. Open, as the public file is.
-app.get('/get.sh', (_req, res) => res.type('text/plain').sendFile(path.join(REPO_ROOT, 'scripts', 'get.sh')));
-// The built UI; a folder named without its slash, `/phone`, is redirected to `/phone/` (serve-static's `redirect`).
-app.use(express.static(frontendDist));
-// A cap on page fetches from one address for the route that serves index.html; no API call counts.
-const pageLimiter = rateLimit({ windowMs: 60_000, limit: 600, standardHeaders: 'draft-7', legacyHeaders: false, message: 'too many requests' });
-app.get('*', pageLimiter, (_req, res) => {
-  res.sendFile(pagePath);
+const app = createApp({
+  fleet,
+  token: TOKEN,
+  logger,
+  onSignIn: plainHttp.onSignIn,
+  server,
+  basePath: BASE_PATH,
+  frontendDist: path.join(REPO_ROOT, 'frontend', 'dist'),
+  getShPath: path.join(REPO_ROOT, 'scripts', 'get.sh'),
 });
 
 const listener = app.listen(PORT, HOST, () => {
   const { respond, activityFeed, requireSignInToView, lifecycle } = fleet.settings;
   const ranges = Object.entries(REPORTER_SUPPORT).map(([name, { min, max }]) => `${name} ${min}–${max}`).join(', ');
-  logger.info(`SITREP server listening on http://${HOST.includes(':') ? `[${HOST}]` : HOST}:${String(PORT)} (database ${DB_PATH}, prices ${pricing.source.source} as of ${pricing.source.asOf}, overrides ${PRICES_PATH})`);
+  logger.info(`SITREP server listening on http://${HOST.includes(':') ? `[${HOST}]` : HOST}:${String(PORT)}${BASE_PATH} (database ${DB_PATH}, prices ${pricing.source.source} as of ${pricing.source.asOf}, overrides ${PRICES_PATH})`);
   logger.info(
     `sitrep: auth ${TOKEN ? 'on' : 'off'}, respond ${respond ? 'on' : 'off'}, activity feed ${activityFeed ? 'on' : 'off'}, sign-in to view ${requireSignInToView ? 'on' : 'off'}; ` +
       `${ranges}; ` +
@@ -90,20 +71,6 @@ const listener = app.listen(PORT, HOST, () => {
   );
   plainHttp.atStart();
 });
-
-/**
- * The hashes of the built page's inline scripts, the only inline scripts the content security policy lets run; none when there
- * is no built UI, or when the page cannot be read (logged).
- */
-function pageScriptHashes(file: string): string[] {
-  if (!fs.existsSync(file)) return [];
-  try {
-    return inlineScriptHashes(fs.readFileSync(file, 'utf8'));
-  } catch (err) {
-    logger.warn(`sitrep: no inline script allowed by the content security policy: ${(err as Error).message}`);
-    return [];
-  }
-}
 
 /** How long a connection still open at shutdown, such as a reporter's held answer request, may run before the process exits anyway. */
 const GRACE_MS = 2000;
