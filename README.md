@@ -10,7 +10,7 @@
 **See, answer and trace your coding agents and your own LLM apps, on every machine, in one live view.**
 
 [Try it](#try-it-in-two-minutes) · [Install](#install) · [Guide](docs/TUTORIAL.md) · [How it works](docs/HOW-IT-WORKS.md) ·
-[Operations](docs/OPERATIONS.md) · [Docs site](https://iluvatarlabs.github.io/sitrep/)
+[Operations](docs/OPERATIONS.md) · [Docs site](https://iluvatarlabs.com/sitrep/)
 
 [![MIT license](https://img.shields.io/badge/license-MIT-blue)](https://github.com/IluvatarLabs/sitrep/blob/main/LICENSE)
 ![Node 24](https://img.shields.io/badge/node-24-339933?logo=nodedotjs&logoColor=white)
@@ -155,7 +155,7 @@ them, after the same plan and `y` ([Uninstall](docs/OPERATIONS.md#uninstall)). Y
 
 ## Docs
 
-- [Docs site](https://iluvatarlabs.github.io/sitrep/): these documents as a website.
+- [Docs site](https://iluvatarlabs.com/sitrep/): these documents as a website.
 - [Guide](docs/TUTORIAL.md): how to use each feature, one task at a time.
 - [How it works](docs/HOW-IT-WORKS.md): the pieces, what a session's state means, answering, cost, what is stored.
 - [Operations](docs/OPERATIONS.md): deploying, the phone, agent tools, settings, security, backup, upgrades,
