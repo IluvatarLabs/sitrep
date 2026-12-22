@@ -557,15 +557,35 @@ export function callHash(tool: string, inputJson: string): string | null {
 /** A shell's timeout sentence with nothing else: it says nothing of what failed. */
 const BARE_TIMEOUT = /^command timed out after \d+ seconds?\.?$/i;
 
+/** Maximum error prefix inspected before normalization so long tool outputs stay O(1) while paths collapse before the 80-char cut. */
+const ERROR_NORM_RAW = 512;
+
+/** Volatile tokens normalized before hashing so identical errors across paths, lines, timestamps, or runs group into one issue. */
+const ERROR_NORM: readonly (readonly [RegExp, string])[] = [
+  [/\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b/g, '<time>'],
+  [/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '<uuid>'],
+  [/\b[A-Za-z]:\\(?:[^\s\\'"`<>|:]+\\)*[^\s\\'"`<>|:]+(?::\d+(?::\d+)?)?/g, '<path>'],
+  [/(?<![A-Za-z0-9_:/])(?:(?:file:\/\/)?\/[\w.@+-]+|~|\.\.?)(?:\/[\w.@+-]+)+(?::\d+(?::\d+)?)?/g, '<path>'],
+  [/(?<![\w.@:/-])[\w.@-]+(?:\/[\w.@-]+)+\.[A-Za-z][A-Za-z0-9]{0,7}(?::\d+(?::\d+)?)?(?![\w+])/g, '<path>'],
+  [/\bline\s+\d+(?:,\s*col(?:umn)?\s+\d+)?\b/gi, 'line <n>'],
+  [/:\d+:\d+\b/g, ':<n>:<n>'],
+  [/\bpid[:=\s]+\d+\b/gi, 'pid <n>'],
+  [/\b(?:0x[0-9a-f]+|(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,})\b/gi, '<hex>'],
+  [/\b\d{6,}\b/g, '<n>'],
+];
+
 /**
- * What a failed call's issue is keyed by: its tool and the first 80 characters of its error. Null when the error is blank, or a
- * shell's is only the timeout sentence: such a call joins no issue. The reporter sends this key's SHA-256 as the row's
+ * What a failed call's issue is keyed by: its tool and the first 80 characters of its normalized error (paths, UUIDs, timestamps,
+ * line/column numbers, hex IDs, and long numbers collapsed so recurring failures group together). Null when the error is blank,
+ * or a shell's is only the timeout sentence: such a call joins no issue. The reporter sends this key's SHA-256 as the row's
  * `errorHash`, never the key.
  */
 export function errorKey(tool: string, error: string, shell: boolean): string | null {
   const text = error.trim();
   if (text === '' || (shell && BARE_TIMEOUT.test(text))) return null;
-  return `${tool}: ${Array.from(text).slice(0, 80).join('')}`;
+  let norm = Array.from(text).slice(0, ERROR_NORM_RAW).join('').replace(/\s+/g, ' ');
+  for (const [re, replacement] of ERROR_NORM) norm = norm.replace(re, replacement);
+  return `${tool}: ${Array.from(norm).slice(0, 80).join('')}`;
 }
 
 /** "1 shell, 1 agent": a background wait counted by kind, as the activity feed's wait row reads it. */
