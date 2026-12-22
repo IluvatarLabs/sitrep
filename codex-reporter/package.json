@@ -4,6 +4,12 @@
   "private": true,
   "license": "MIT",
   "type": "module",
+  "exports": {
+    "./redact": {
+      "types": "./src/redact.d.mts",
+      "default": "./plugin/hooks/redact.mjs"
+    }
+  },
   "engines": {
     "node": ">=22.15"
   },

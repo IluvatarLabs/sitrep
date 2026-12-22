@@ -342,6 +342,9 @@ describe('OpenTelemetry traces', () => {
       `GitHub: ${['ghp', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ123456'].join('_')}`,
       `AWS: ${['AKIA', 'IOSFODNN7EXAMPLE'].join('')}`,
       `Slack: ${['xoxb', '1234567890', 'abcdefghijk'].join('-')}`,
+      `SendGrid: ${['SG', '1234567890abcdef', 'fedcba0987654321'].join('.')}`,
+      `Header: ${['x-api', 'key'].join('-')}: ${['live_header', 'secret_9988'].join('_')}`,
+      `Cmd: ${['curl', '-u'].join(' ')} ${['deploy', 's3cr3tP4ss99'].join(':')} https://api.example.com`,
       `Creds: password=hunter2supersecret secret=myTopSecretValue token=${fakeTok}`,
       ['-----BEGIN RSA PRIVATE KEY-----', 'MIIEpAIBAAKCAQEAtokenbody', '-----END RSA PRIVATE KEY-----'].join('\n'),
     ].join('\n');
@@ -359,7 +362,7 @@ describe('OpenTelemetry traces', () => {
     const texts = fleet.keptText(view!.id, { row: '00f067aa0ba90701' });
     const storedPrompt = texts.find((t) => t.part === 'prompt')?.text ?? '';
     const storedReply = texts.find((t) => t.part === 'message')?.text ?? '';
-    for (const secret of ['secretSig12345', 'abcdefghijklmnopqrstuvwxyz1234', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ123456', 'AKIAIOSFODNN7EXAMPLE', 'xoxb-1234567890-abcdefghijk', 'hunter2supersecret', 'myTopSecretValue', 'tok987654321', 'MIIEpAIBAAKCAQEAtokenbody']) {
+    for (const secret of ['secretSig12345', 'abcdefghijklmnopqrstuvwxyz1234', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ123456', 'AKIAIOSFODNN7EXAMPLE', 'xoxb-1234567890-abcdefghijk', 'fedcba0987654321', 'live_header_secret_9988', 's3cr3tP4ss99', 'hunter2supersecret', 'myTopSecretValue', 'tok987654321', 'MIIEpAIBAAKCAQEAtokenbody']) {
       expect(storedPrompt).not.toContain(secret);
       expect(fleet.db.sessionsWithKept([view!.id], secret)).toEqual([]);
     }
