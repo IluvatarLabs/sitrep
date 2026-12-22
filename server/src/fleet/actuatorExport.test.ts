@@ -51,9 +51,11 @@ describe('Actuator export formats and fail-closed export auth', () => {
     const { fleet, app, day } = setup(SECRET);
     const machineId = fixture('codex').machine.id;
 
-    // Session 1: full text (system + user + tool + assistant) + numeric score + boolean & categorical labels + comment-only feedback.
+    // Session 1: full text (system + user + tool + assistant) + interleaved subagent rows (which MUST stay excluded from exported messages) + numeric score + boolean & categorical labels + comment-only feedback.
     const r1 = endedReport('s-full', 'gpt-5-mini', [
       { id: 't1', kind: 'turn', agentId: null, t0: T0, t1: T0 + 5000, end: 'answer', text: { prompt: JSON.stringify([{ role: 'system', content: 'Be helpful.' }, { role: 'user', content: 'Fix auth bug' }]) } },
+      { id: 'sub-t1', kind: 'turn', agentId: 'a1', t0: T0 + 500, t1: T0 + 1500, end: 'answer', text: { prompt: 'Subagent internal prompt', message: 'Subagent internal reply' } },
+      { id: 'sub-tool1', kind: 'tool', agentId: 'a1', t0: T0 + 700, t1: T0 + 900, tool: 'Grep', outcome: 'ok', exit: 0, callHash: '11112222', errorHash: null, text: { input: '{"pattern":"secret"}', output: 'subagent grep result' } },
       { id: 'tool1', kind: 'tool', agentId: null, t0: T0 + 1000, t1: T0 + 2000, tool: 'Bash', outcome: 'ok', exit: 0, callHash: 'abcd1234', errorHash: null, text: { input: '{"cmd":"npm test"}', output: 'All tests passed' } },
       { id: 'req1', kind: 'request', agentId: null, t0: T0 + 2500, t1: T0 + 4500, model: 'gpt-5-mini', effort: null, tokens: { input: 1000, output: 200, cacheRead: 100, cacheWrite: 0 }, stop: 'stop', text: { message: 'Fixed auth.ts and verified tests.' } },
     ]);

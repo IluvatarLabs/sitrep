@@ -64,10 +64,11 @@ interface SessionMessagesResult {
   rowOutputTokens: number | null;
 }
 
-/** Reads a single session's trace rows page by page and reconstructs canonical chat messages and fallback token totals. */
+/** Reads a single session's trace rows page by page and reconstructs main-loop canonical chat messages and fallback token totals. */
 async function readSessionMessages(db: FleetDb, sessionId: string): Promise<SessionMessagesResult> {
   const messages: ExportMessage[] = [];
-  let requestModel: string | null = null;
+  let mainModel: string | null = null;
+  let anyModel: string | null = null;
   let tokIn = 0;
   let tokOut = 0;
   let hasRowTokens = false;
@@ -76,14 +77,18 @@ async function readSessionMessages(db: FleetDb, sessionId: string): Promise<Sess
     for (const r of page) {
       after = r.seq;
       if (r.kind === 'request') {
-        if (r.model) requestModel = r.model;
+        if (r.model) {
+          anyModel = r.model;
+          if (r.agent_id === null) mainModel = r.model;
+        }
         if (r.tok_in !== null || r.tok_out !== null) {
           hasRowTokens = true;
           tokIn += (r.tok_in ?? 0) + (r.tok_cr ?? 0) + (r.tok_cw ?? 0);
           tokOut += r.tok_out ?? 0;
         }
       }
-      if (r.kept !== 1) continue;
+      // Keep only main-loop rows in the exported conversation so subagent prompts, replies, and tool calls never interleave into the main transcript.
+      if (r.agent_id !== null || r.kept !== 1) continue;
       const parts = new Map(db.rowTexts(sessionId, r.id).map((t) => [t.part, t.text] as const));
       if (r.kind === 'turn' || r.kind === 'request') {
         const prompt = parts.get('prompt');
@@ -105,7 +110,7 @@ async function readSessionMessages(db: FleetDb, sessionId: string): Promise<Sess
   }
   return {
     messages,
-    requestModel,
+    requestModel: mainModel ?? anyModel,
     rowInputTokens: hasRowTokens ? tokIn : null,
     rowOutputTokens: hasRowTokens ? tokOut : null,
   };
