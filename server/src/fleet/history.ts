@@ -1,10 +1,12 @@
 // History's filter words, its search and its groups, over the sessions that left in a range, which the fleet has
 // read already. A word narrows by what the session's own row says; only a tool an agent called or the record holds, a feedback
 // tag and the search phrase ask the database, once each, and only among the sessions still in.
-import type { FleetDb, SessionRow } from './db.js';
+import type { AgentUsageRow, FleetDb, SessionRow } from './db.js';
 import { addDays, localDay } from './days.js';
-import { fromJson, nameOf, projectOf } from './derive.js';
-import { END_WORDS, modelIdName, type GitInfo, type GroupKey, type HistoryGroup, type HistoryRow, type LoopReport, type MachineInfo } from './protocol.js';
+import { costByModel, fromJson, nameOf, projectOf, usageCost, usageLess } from './derive.js';
+import { TELEMETRY_PROVIDER } from './ingest.js';
+import type { Pricing } from './pricing.js';
+import { END_WORDS, MAIN_AND_AGENTS, MAIN_LOOP, modelIdName, UNLISTED_AGENTS, type GitInfo, type GroupKey, type HistoryGroup, type HistoryRow, type LoopReport, type MachineInfo, type ModelUsage } from './protocol.js';
 
 /** The filter's words as the browser sends them, each a query parameter: `q` the plain words as one phrase, the rest one field each. */
 export const FILTER_WORDS = ['q', 'p', 'h', 'model', 'tool', 'end', 'fb'] as const;
@@ -64,7 +66,7 @@ export function filterHistory(db: FleetDb, rows: readonly SessionRow[], f: Histo
 }
 
 /** What a group reads of a session: enough to key it and to say what it took. */
-export type GroupFacts = Pick<HistoryRow, 'provider' | 'model' | 'project' | 'machineName' | 'engineVersion' | 'endedAt' | 'durationSec' | 'costUsd' | 'costPartial' | 'record' | 'feedback'>;
+export type GroupFacts = Pick<HistoryRow, 'id' | 'provider' | 'model' | 'project' | 'machineName' | 'engineVersion' | 'endedAt' | 'durationSec' | 'costUsd' | 'costPartial' | 'record' | 'feedback'>;
 
 /** The middle of the values (the mean of the middle two); null with none. */
 function median(values: number[]): number | null {
@@ -77,15 +79,18 @@ function median(values: number[]): number | null {
 /** The Monday of the week a server-local day is in. */
 const weekOf = (day: string): string => addDays(day, -((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7));
 
+/** A model's group: its name, "—" with none (a reporter's `unknown` is usage it knows no model for). */
+const modelKey = (model: string | null): string => (model === null || model === 'unknown' ? '—' : modelIdName(model));
+
 /** The groups a session is in: one, but a session counts under each of its feedback tags. Unknown is "—". */
-function keysOf(r: GroupFacts, by: GroupKey): string[] {
+function keysOf(r: GroupFacts, by: Exclude<GroupKey, 'agent'>): string[] {
   switch (by) {
     case 'day':
       return [localDay(r.endedAt)];
     case 'week':
       return [weekOf(localDay(r.endedAt))];
     case 'model':
-      return [r.model === null ? '—' : modelIdName(r.model)];
+      return [modelKey(r.model)];
     case 'engine':
       return [`${r.provider} ${r.engineVersion ?? '—'}`];
     case 'project':
@@ -97,31 +102,106 @@ function keysOf(r: GroupFacts, by: GroupKey): string[] {
   }
 }
 
-/** History's sessions as groups: days and weeks newest first, any other key by how many sessions it holds. */
-export function groupHistory(rows: readonly GroupFacts[], by: GroupKey): HistoryGroup[] {
-  const groups = new Map<string, GroupFacts[]>();
-  for (const r of rows) {
-    for (const key of keysOf(r, by)) {
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key)!.push(r);
-    }
-  }
-  const out = [...groups].map(([key, of]): HistoryGroup => {
-    const records = of.flatMap((r) => (r.record ? [r.record] : []));
+/** A cost and the group it adds to; null while unknown. */
+export type GroupCost = { key: string } & Pick<HistoryRow, 'costUsd' | 'costPartial'>;
+
+/** What a group holds: a session, or, by agent type, one loop of a session. A figure the harness does not give is null. */
+export interface GroupEntry extends GroupCost {
+  sessionId: string;
+  isAgent: boolean;
+  durationSec: number | null;
+  turns: number | null;
+  toolCalls: number | null;
+  knownCalls: number;
+  failedCalls: number;
+}
+
+/** A session under each key it has. */
+export function sessionEntries(r: GroupFacts, by: Exclude<GroupKey, 'agent'>): GroupEntry[] {
+  const { id: sessionId, durationSec, costUsd, costPartial, record } = r;
+  const counts = { turns: record?.turns ?? null, toolCalls: record?.toolCalls ?? null, knownCalls: record?.knownCalls ?? 0, failedCalls: record?.failedCalls ?? 0 };
+  return keysOf(r, by).map((key) => ({ key, sessionId, isAgent: false, durationSec, costUsd, costPartial, ...counts }));
+}
+
+/**
+ * A session's cost by the model that used it, its agents' included: the session is listed under its main model, but its cost is
+ * not all that model's. A main model with no usage of its own adds $0 where the session's usage is known, else unknown.
+ */
+export function modelCosts(pricing: Pricing | undefined, row: SessionRow): GroupCost[] {
+  const main = modelKey(row.model);
+  const costs = [...costByModel(pricing, row)].map(([model, costUsd]): GroupCost => ({ key: modelKey(model), costUsd, costPartial: false }));
+  return costs.some((c) => c.key === main) ? costs : [...costs, { key: main, costUsd: row.usage_json === null ? null : 0, costPartial: false }];
+}
+
+/**
+ * A session's loops, each with its own usage alone: its agents, whose reporters send each one's without the agents it started, and
+ * its main loop, which used what they leave of the session's. Where an agent's usage is not known, what is left may hold it, so
+ * it is the main loop's and agents' together (MAIN_AND_AGENTS). Claude Code names the agent that made a request (from 2.1.310,
+ * and never a teammate in its own process), so in a session where it named one, any other agent without a request made none.
+ */
+export function loopEntries(pricing: Pricing | undefined, row: SessionRow, r: GroupFacts, agents: readonly AgentUsageRow[]): GroupEntry[] {
+  const named = row.provider === TELEMETRY_PROVIDER && agents.some((a) => a.usage_json !== null);
+  const used = agents.map((a) => fromJson<ModelUsage[]>(a.usage_json) ?? (named && a.kind !== 'teammate' ? [] : null));
+  const whole = fromJson<ModelUsage[]>(row.usage_json);
+  const entry = (key: string, usage: ModelUsage[] | null, own: Pick<GroupEntry, 'isAgent' | 'durationSec' | 'turns' | 'toolCalls'>): GroupEntry => {
+    const { usd: costUsd, partial: costPartial } = usageCost(pricing, usage);
+    // The record counts a session's failed calls, not each loop's.
+    return { key, sessionId: row.id, costUsd, costPartial, knownCalls: 0, failedCalls: 0, ...own };
+  };
+  return [
+    entry(used.includes(null) ? MAIN_AND_AGENTS : MAIN_LOOP, whole && usageLess(whole, used.flatMap((u) => u ?? [])), {
+      isAgent: false,
+      durationSec: r.durationSec,
+      turns: r.record?.turns ?? null,
+      toolCalls: fromJson<LoopReport>(row.loop_json)?.toolCalls ?? null,
+    }),
+    ...agents.map((a, i) =>
+      entry(a.type === null ? UNLISTED_AGENTS : `${row.provider} ${a.type || '—'}`, used[i]!, {
+        isAgent: true,
+        durationSec: a.started_at === null || a.ended_at === null ? null : Math.max(0, Math.round((a.ended_at - a.started_at) / 1000)),
+        turns: null,
+        toolCalls: a.tool_calls,
+      }),
+    ),
+  ];
+}
+
+/**
+ * History's groups: `entries` by key, each group's total the `costs` under its key, and its share of `allUsd`, the cost of every
+ * session listed. Days and weeks newest first, any other key by its total, largest first.
+ */
+export function groupHistory(entries: readonly GroupEntry[], costs: readonly GroupCost[], allUsd: number, by: GroupKey): HistoryGroup[] {
+  const groups = new Map<string, { of: GroupEntry[]; costs: GroupCost[] }>();
+  const group = (key: string) => {
+    if (!groups.has(key)) groups.set(key, { of: [], costs: [] });
+    return groups.get(key)!;
+  };
+  for (const e of entries) group(e.key).of.push(e);
+  for (const c of costs) group(c.key).costs.push(c);
+  const known = (values: (number | null)[]): number[] => values.filter((v) => v !== null);
+  const out = [...groups].map(([key, { of, costs: spent }]): HistoryGroup => {
     // Failed calls are a share of the calls whose outcome is known: with none known, the share is not known either.
-    const known = records.reduce((n, c) => n + c.knownCalls, 0);
+    const knownCalls = of.reduce((n, e) => n + e.knownCalls, 0);
+    const sum = known(spent.map((c) => c.costUsd)).reduce((n, usd) => n + usd, 0);
+    const totalPartial = spent.some((c) => c.costUsd === null || c.costPartial);
+    // With something left out and nothing beside it, the total is unknown, never $0.
+    const totalUsd = sum === 0 && totalPartial ? null : sum;
     return {
       key,
-      sessions: of.length,
-      durationSec: median(of.map((r) => r.durationSec)) ?? 0,
-      costUsd: median(of.flatMap((r) => (r.costUsd === null ? [] : [r.costUsd]))),
-      // Only a known cost is partial (derive.ts costParts), so these are among the costs the median was taken from.
-      costPartial: of.some((r) => r.costPartial),
-      turns: median(records.map((c) => c.turns)),
-      toolCalls: median(records.map((c) => c.toolCalls)),
-      failedShare: known === 0 ? null : records.reduce((n, c) => n + c.failedCalls, 0) / known,
+      sessions: new Set(of.map((e) => e.sessionId)).size,
+      agents: of.filter((e) => e.isAgent).length,
+      totalUsd,
+      totalPartial,
+      share: totalUsd === null || allUsd === 0 ? null : totalUsd / allUsd,
+      durationSec: median(known(of.map((e) => e.durationSec))),
+      costUsd: median(known(of.map((e) => e.costUsd))),
+      // Only a known cost is partial (derive.ts usageCost), so these are among the costs the median was taken from.
+      costPartial: of.some((e) => e.costPartial),
+      turns: median(known(of.map((e) => e.turns))),
+      toolCalls: median(known(of.map((e) => e.toolCalls))),
+      failedShare: knownCalls === 0 ? null : of.reduce((n, e) => n + e.failedCalls, 0) / knownCalls,
     };
   });
   const byTime = by === 'day' || by === 'week';
-  return out.sort((a, b) => (byTime ? (a.key < b.key ? 1 : -1) : b.sessions - a.sessions || (a.key < b.key ? -1 : 1)));
+  return out.sort((a, b) => (byTime ? 0 : (b.totalUsd ?? -1) - (a.totalUsd ?? -1) || b.sessions - a.sessions) || (a.key < b.key === byTime ? 1 : -1));
 }

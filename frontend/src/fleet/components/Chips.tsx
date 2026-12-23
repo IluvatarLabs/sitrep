@@ -27,15 +27,15 @@ function noCost(s: Pick<SessionView, "costReason" | "model">): string {
 
 /**
  * A session's cost, or "—" with the server's reason. Never an amount made up: one that leaves out usage on a model with no price
- * reads "$817+", the reason its title (format fmtCost).
+ * reads "$817+", the reason its title (format fmtCost), or `why` where the figure leaves out more than that.
  */
-export function Cost({ s }: { s: Pick<SessionView, "costUsd" | "costReason" | "costPartial" | "model"> }) {
+export function Cost({ s, why = COST_PARTIAL_WHY }: { s: Pick<SessionView, "costUsd" | "costReason" | "costPartial" | "model">; why?: string }) {
   if (s.costUsd === null) return <Unknown reason={noCost(s)} />;
   if (!s.costPartial) return <>{fmtCost(s.costUsd, false)}</>;
   return (
-    <span title={COST_PARTIAL_WHY}>
+    <span title={why}>
       {fmtCost(s.costUsd, true)}
-      <span className="ui-vh">{` (${COST_PARTIAL_WHY})`}</span>
+      <span className="ui-vh">{` (${why})`}</span>
     </span>
   );
 }

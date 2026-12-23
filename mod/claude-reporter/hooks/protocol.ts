@@ -1539,8 +1539,16 @@ export interface IssueDetail {
 }
 
 /** What History groups by. */
-export const GROUP_KEYS = ['day', 'week', 'model', 'engine', 'project', 'machine', 'feedback'] as const;
+export const GROUP_KEYS = ['day', 'week', 'model', 'engine', 'project', 'machine', 'feedback', 'agent'] as const;
 export type GroupKey = (typeof GROUP_KEYS)[number];
+
+/**
+ * The groups by agent type that are no one type's, beside MAIN_LOOP's (no harness's name starts with `@`): the main loops of
+ * the sessions with an agent whose own usage is not known, which their cost cannot be told from; and the agents Claude Code's
+ * telemetry names that no report listed.
+ */
+export const MAIN_AND_AGENTS = '@orchestrator+agents';
+export const UNLISTED_AGENTS = '@agents';
 
 /**
  * One group of History's sessions (`key`: a day, a week's Monday, a model's name (modelIdName), a harness and its version, a
@@ -1548,11 +1556,23 @@ export type GroupKey = (typeof GROUP_KEYS)[number];
  * none has). `costPartial`: a cost the typical cost was taken from leaves out usage on models with no price
  * (HistoryRow.costPartial); each true cost is at least its known part, so the true median is at least the one shown.
  * `failedShare` is the group's failed tool calls over its tool calls whose outcome is known, 0..1; null when none is.
+ *
+ * `totalUsd` is what the group cost in all, null when no cost in it is known; `totalPartial`: it leaves out usage with no price or
+ * not reported. By model it is what that model itself cost in every session, so a model only agents used is a group with no
+ * session of its own (`sessions` 0). `share` is `totalUsd` over the cost of every session listed, each counted once, 0..1.
+ *
+ * By agent type a group holds loops, each with its own usage alone: `key` is a harness and a type of its agents, MAIN_LOOP,
+ * MAIN_AND_AGENTS or UNLISTED_AGENTS; `sessions` is how many they ran in, `agents` how many agents they are (0 by any other key),
+ * and the typical figures are one loop's.
  */
 export interface HistoryGroup {
   key: string;
   sessions: number;
-  durationSec: number;
+  agents: number;
+  totalUsd: number | null;
+  totalPartial: boolean;
+  share: number | null;
+  durationSec: number | null;
   costUsd: number | null;
   costPartial: boolean;
   turns: number | null;
