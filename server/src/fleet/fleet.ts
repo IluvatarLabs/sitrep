@@ -5,7 +5,7 @@ import { setImmediate } from 'node:timers/promises';
 import { randomBytes } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import path from 'node:path';
-import { rowView, type EditRow, type EventFilter, type EventRow, type FleetDb, type IssueCount, type IssueStateRow, type SessionRow } from './db.js';
+import { rowView, type EditRow, type EventFilter, type EventRow, type FleetDb, type IssueCount, type IssueStateRow, type SessionRow, type StoredRow } from './db.js';
 import { activityView, computeKpis, costParts, costReasonOf, firstMinuteSecond, fromJson, isUnused, lastCompleteSecond, MESSAGE_LIMIT, MESSAGE_WINDOW_MS, messageView, nameOf, projectOf, providerOf, recordOf, resumeCommand, SERIES_POINTS, sessionView, wholeSeconds, type DeriveConfig } from './derive.js';
 import { COLLISION_WINDOW_MS, collidingEdit, collisionsFor, loopName, needsSomeone, repeated, REPEAT_RULE, REPEAT_RUN, type CallRun } from './alerts.js';
 import { filterHistory, groupHistory, type GroupFacts, type HistoryFilter } from './history.js';
@@ -21,7 +21,7 @@ import { RespondStore } from './respond.js';
 import { BUILT_IN, patched, settingsFromEnv, storedPatch, type SettingsChange, type SettingsPatch } from './settings.js';
 import { SseHub } from './sse.js';
 import { EDITS_PAGE, family, LIMITS, ROWS_PAGE, TEXT_PREVIEW } from './protocol.js';
-import type { ActivityView, Claim, Delivery, EditableSettings, EditsReply, ExportFormat, Feedback, GitInfo, GroupKey, HistoryGroup, HistoryRow, IssueDetail, IssueView, KeptText, Kpis, MachineInfo, MachineState, MachineView, PriceRowView, RemovedReason, Report, RowsReply, SessionView, StateBody, TraceRow } from './protocol.js';
+import type { ActivityView, ChecksReply, Claim, Delivery, EditableSettings, EditsReply, ExportFormat, Feedback, GitInfo, GroupKey, HistoryGroup, HistoryRow, IssueDetail, IssueView, KeptText, Kpis, MachineInfo, MachineState, MachineView, PriceRowView, RemovedReason, Report, RowCheck, RowsReply, SessionCheck, SessionView, StateBody, TraceRow } from './protocol.js';
 import { actuatorExportLines } from './actuatorExport.js';
 import { silentLogger, type Logger } from '../logger.js';
 
@@ -660,6 +660,21 @@ export class Fleet {
   edits(id: string, since: number): EditsReply {
     const rows = this.db.sessionEdits(id, since, EDITS_PAGE + 1);
     return { edits: rows.slice(-EDITS_PAGE).map((r) => ({ agentId: r.agent_id, t: r.t, path: r.path })), more: rows.length > EDITS_PAGE };
+  }
+
+  /**
+   * The latest run of each known check in a session's record, newest first. `editsSince` is null for OpenCode, whose edits are
+   * stamped when their model step ends, so one made before a check in the same step would count as after it.
+   */
+  checks(id: string): ChecksReply {
+    const timed = this.db.getSession(id)?.provider !== 'opencode';
+    const latest = new Map<string, { row: StoredRow; check: RowCheck }>();
+    for (const row of this.db.checkRows(id)) for (const check of JSON.parse(row.checks_json!) as RowCheck[]) latest.set(check.label, { row, check });
+    const checks = [...latest.values()].map(({ row, check }): SessionCheck => {
+      const t = row.t1 ?? row.t0;
+      return { ...check, t, agentId: row.agent_id, rowId: row.id, editsSince: timed ? this.db.editsAfter(id, row, t) : null };
+    });
+    return { checks: checks.sort((a, b) => b.t - a.t) };
   }
 
   /** Kept text: one row's whole, or that of the rows started in [from, until), each cut as TEXT_PREVIEW says. */

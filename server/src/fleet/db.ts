@@ -10,7 +10,7 @@
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite';
-import type { AgentReport, AgentStatus, Feedback, IssueView, KeptText, ModelUsage, RowView, SpendRecordRow, TraceRow, UsageTokens } from './protocol.js';
+import type { AgentReport, AgentStatus, Feedback, IssueView, KeptText, ModelUsage, RowCheck, RowView, SpendRecordRow, TraceRow, UsageTokens } from './protocol.js';
 
 // Not a static import: Vite (vitest) drops the `node:` prefix from one and then finds no module called `sqlite`.
 const { DatabaseSync: Database, backup } = process.getBuiltinModule('node:sqlite');
@@ -193,6 +193,9 @@ const MIGRATIONS: readonly string[] = [
   'ALTER TABLE machines ADD COLUMN antigravity_reporter TEXT;',
   // 18: whether a running agent is waiting on its own finite background work (not stuck).
   'ALTER TABLE agents ADD COLUMN background_waiting INTEGER NOT NULL DEFAULT 0;',
+  // 19: the known checks a shell call ran and their results (TraceRow.checks, as JSON), and an index of the calls that ran one.
+  `ALTER TABLE trace_rows ADD COLUMN checks_json TEXT;
+   CREATE INDEX trace_rows_checks ON trace_rows (session_id, t0) WHERE checks_json IS NOT NULL;`,
 ];
 
 export { sessionKey } from './protocol.js';
@@ -378,6 +381,7 @@ export interface StoredRow {
   exit_code: number | null;
   call_hash: string | null;
   error_hash: string | null;
+  checks_json: string | null;
   gap: number | null;
   kept: number;
 }
@@ -387,7 +391,7 @@ export function rowView(r: StoredRow): RowView {
   const base = { id: r.id, kind: r.kind, agentId: r.agent_id, t0: r.t0, t1: r.t1, seq: r.seq, kept: r.kept === 1 };
   if (r.kind === 'turn') return { ...base, end: r.turn_end as RowView['end'] };
   if (r.kind === 'gap') return { ...base, count: r.gap ?? 0 };
-  if (r.kind === 'tool') return { ...base, tool: r.tool ?? '', outcome: r.outcome as RowView['outcome'], exit: r.exit_code, callHash: r.call_hash, errorHash: r.error_hash };
+  if (r.kind === 'tool') return { ...base, tool: r.tool ?? '', outcome: r.outcome as RowView['outcome'], exit: r.exit_code, callHash: r.call_hash, errorHash: r.error_hash, ...(r.checks_json === null ? {} : { checks: JSON.parse(r.checks_json) as RowCheck[] }) };
   const tokens = r.tok_in === null ? null : { input: r.tok_in, output: r.tok_out ?? 0, cacheRead: r.tok_cr ?? 0, cacheWrite: r.tok_cw ?? 0 };
   return { ...base, model: r.model, effort: r.effort, tokens, stop: r.stop };
 }
@@ -904,6 +908,8 @@ export class FleetDb {
       turn_end: k('turn_end', r.end), model: k('model', r.model), effort: k('effort', r.effort),
       tok_in: k('tok_in', r.tokens?.input), tok_out: k('tok_out', r.tokens?.output), tok_cr: k('tok_cr', r.tokens?.cacheRead), tok_cw: k('tok_cw', r.tokens?.cacheWrite), stop: k('stop', r.stop),
       tool: k('tool', r.tool), outcome: k('outcome', r.outcome), exit_code: k('exit_code', r.exit), call_hash: k('call_hash', r.callHash), error_hash: k('error_hash', r.errorHash),
+      // A call sent again before its outcome is known takes no known result away.
+      checks_json: k('checks_json', r.checks && (r.outcome || !had?.checks_json) ? JSON.stringify(r.checks) : null),
       gap: k('gap', r.count), kept: had?.kept === 1 || parts.length > 0 ? 1 : 0,
     };
     const cols = Object.keys(row) as (keyof typeof row)[];
@@ -929,6 +935,22 @@ export class FleetDb {
   rows(sessionId: string, { after, before }: { after?: number; before?: number }, limit: number): StoredRow[] {
     if (after !== undefined) return this.all('SELECT * FROM trace_rows WHERE session_id = ? AND seq > ? ORDER BY seq LIMIT ?', sessionId, after, limit);
     return this.all<StoredRow>('SELECT * FROM trace_rows WHERE session_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?', sessionId, before ?? Number.MAX_SAFE_INTEGER, limit).reverse();
+  }
+
+  /** A session's rows that ran a known check, by when they ended (their start, with no end). */
+  checkRows(sessionId: string): StoredRow[] {
+    return this.all('SELECT * FROM trace_rows WHERE session_id = ? AND checks_json IS NOT NULL ORDER BY COALESCE(t1, t0), seq', sessionId);
+  }
+
+  /**
+   * How many of a session's `edit` events started after `end`. Null when that is not known: an event as old is no longer kept, so later
+   * ones may be gone too (retain deletes by time alone); or the call's own loop edited during it (a Codex script), before or after the check.
+   */
+  editsAfter(sessionId: string, call: { agent_id: string | null; t0: number }, end: number): number | null {
+    const sql = `SELECT COUNT(*) FILTER (WHERE t > :end) AS after, COUNT(*) FILTER (WHERE t <= :end AND agent_id IS :agent) AS during, (SELECT MIN(t) FROM events) AS oldest
+       FROM events WHERE session_id = :id AND kind = 'edit' AND t > :start`;
+    const n = this.one<{ after: number; during: number; oldest: number | null }>(sql, { id: sessionId, agent: call.agent_id, start: call.t0, end })!;
+    return n.during > 0 || n.oldest === null || n.oldest > end ? null : n.after;
   }
 
   /** A row's kept texts, whole. */
@@ -1100,8 +1122,8 @@ export class FleetDb {
         fromId,
       );
       this.run(
-        `INSERT OR IGNORE INTO trace_rows (session_id, id, kind, agent_id, t0, t1, turn_end, model, effort, tok_in, tok_out, tok_cr, tok_cw, stop, tool, outcome, exit_code, call_hash, error_hash, gap, kept)
-         SELECT ?, id, kind, agent_id, t0, t1, turn_end, model, effort, tok_in, tok_out, tok_cr, tok_cw, stop, tool, outcome, exit_code, call_hash, error_hash, gap, kept
+        `INSERT OR IGNORE INTO trace_rows (session_id, id, kind, agent_id, t0, t1, turn_end, model, effort, tok_in, tok_out, tok_cr, tok_cw, stop, tool, outcome, exit_code, call_hash, error_hash, checks_json, gap, kept)
+         SELECT ?, id, kind, agent_id, t0, t1, turn_end, model, effort, tok_in, tok_out, tok_cr, tok_cw, stop, tool, outcome, exit_code, call_hash, error_hash, checks_json, gap, kept
          FROM trace_rows WHERE session_id = ? ORDER BY seq`,
         toId,
         fromId,

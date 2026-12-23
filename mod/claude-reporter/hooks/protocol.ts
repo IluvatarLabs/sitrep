@@ -537,6 +537,8 @@ export interface TraceRow {
   /** A tool call's two hashes (`callHash`, and the SHA-256 of `errorKey` on a failed call), sent in place of its input and its error. */
   callHash?: string | null;
   errorHash?: string | null;
+  /** A shell call: the known test and check commands it ran (`checksOf`), one entry a label; absent when it ran none. */
+  checks?: RowCheck[];
   /** A gap: how many rows were dropped here. */
   count?: number;
   /** Full capture only: the row's text, redacted on the machine, each part cut at 20,000 characters. */
@@ -586,6 +588,122 @@ export function errorKey(tool: string, error: string, shell: boolean): string | 
   let norm = Array.from(text).slice(0, ERROR_NORM_RAW).join('').replace(/\s+/g, ' ');
   for (const [re, replacement] of ERROR_NORM) norm = norm.replace(re, replacement);
   return `${tool}: ${Array.from(norm).slice(0, 80).join('')}`;
+}
+
+// ---- checks: the known test and check commands a shell call ran --------------------------------
+
+/** How a check ended, by its exit code, the worst first: `unknown` wherever the call's exit code is not certainly the check's. */
+const CHECK_RESULTS = ['failed', 'unknown', 'passed'] as const;
+export type CheckResult = (typeof CHECK_RESULTS)[number];
+
+/** One known check a shell call ran: a label from the fixed list (CHECKS) and its result, never the command or its output. */
+export interface RowCheck {
+  label: string;
+  result: CheckResult;
+}
+
+/** The commands known as checks, by the words they start with, from agent-trace (THIRD_PARTY_NOTICES.md); then other spellings of some. */
+const CHECKS: readonly (readonly [words: string, label: string])[] = [
+  ...[
+    'pytest', 'unittest', 'tox', 'nox', 'go test', 'cargo test', 'cargo nextest run', 'npm test', 'pnpm test', 'yarn test', 'bun test', 'bun run test', 'deno test', 'node --test',
+    'jest', 'vitest', 'mocha', 'playwright test', 'rspec', 'phpunit', 'mvn test', 'mvn verify', 'gradle test', 'dotnet test', 'swift test', 'mix test', 'make test',
+    'ruff check', 'flake8', 'pylint', 'mypy', 'pyright', 'black --check', 'eslint', 'tsc', 'prettier --check', 'golangci-lint run', 'go vet', 'go build', 'shellcheck', 'dotnet build',
+    'cargo clippy', 'cargo check', 'cargo build', 'cargo fmt --check', 'npm run lint', 'npm run typecheck', 'npm run build', 'pnpm lint', 'pnpm typecheck', 'pnpm build',
+    'yarn lint', 'yarn typecheck', 'yarn build', 'bun run lint', 'bun run typecheck', 'bun run build', 'make lint', 'make check',
+  ].map((words) => [words, words] as const),
+  ['py.test', 'pytest'], ['npm t', 'npm test'], ['npm run test', 'npm test'], ['pnpm run test', 'pnpm test'], ['pnpm run lint', 'pnpm lint'], ['pnpm run typecheck', 'pnpm typecheck'],
+  ['pnpm run build', 'pnpm build'], ['yarn run test', 'yarn test'], ['gradlew test', 'gradle test'],
+];
+/** What runs the command after it. */
+const WRAPPERS = ['env', 'time', 'nice', 'timeout', 'npx', 'bunx', 'uvx', 'uv run', 'poetry run', 'pipenv run', 'bundle exec', 'pnpm exec', 'yarn exec', 'python -m'];
+/** The options that take the next word as their value; any other option is taken to stand alone. */
+const VALUED = new Set('-C --dir --cwd --prefix --project --directory -w --workspace -F --filter -p --package --with --extra --group --python --manifest-path -f --file'.split(' '));
+/** Arguments with which a check only says what it is or would do, so none ran. */
+const IDLE = /(^| )(-h|-V|--(help|version|co|collect-only|list|list-?tests|listTests|show-?config|showConfig|print-config|init|clean|no-run|dry-run))(=| |$)|^(tsc|eslint|jest|vitest) -v( |$)|^(tox|nox) -l|^vitest (list|bench)|^go test .*-c( |$)|^make\b.* -\w*[niqt]( |$)/;
+/** Arguments with which a check can end with 0 though it failed or ran nothing. */
+const LENIENT = / (--(passWithNoTests|pass-with-no-tests|exit-zero|if-present)|-D(skipTests|maven\.test\.\S+))(=| |$)/;
+/** What a command starts with that this reader does not follow. */
+const KEYWORDS = new Set('if then elif else for while until do case select function ! exec exit return trap eval'.split(' '));
+const SETUP = new Set(['cd', 'export', 'source', '.', 'set']);
+const ASSIGNMENT = /^[A-Za-z_]\w*\+?=/;
+
+/** A piece of a shell line: a blank or a comment; bare text, redirections included; quoted text, single and double; an operator. Nothing else is read. */
+const PIECE = /([ \t\r]+|\\\n|(?<![^\s;&|])#[^\n]*)|(&>|[<>]&|>\||<(?!<)|>|\\[^]|\$(?![({'"])|[^\s;&|<>"'`\\(){}$]+)|'([^']*)'|"((?:[^"\\$`]|\\[^]|\$(?!\())*)"|(&&|\|\||[;&|\n])/y;
+
+/** A shell line cut at its unquoted operators, `next` the one after each command; not `sure` past the first thing PIECE or KEYWORDS leaves out, where reading stops. */
+function commandsIn(line: string): { commands: { words: string[]; next: string }[]; sure: boolean } {
+  const commands: { words: string[]; next: string }[] = [];
+  let [words, word, sure]: [string[], string | null, boolean] = [[], null, true];
+  const end = (next: string | null): void => {
+    if (word !== null) words.push(word);
+    word = null;
+    if (next === null || words.length === 0) return;
+    if (KEYWORDS.has(words[0]!)) sure = false;
+    else commands.push({ words, next });
+    words = [];
+  };
+  for (let at = 0; sure && at < line.length; at = PIECE.lastIndex) {
+    PIECE.lastIndex = at;
+    const piece = PIECE.exec(line);
+    if (piece === null) sure = false;
+    else if (piece[5] !== undefined) end(piece[5]);
+    else if (piece[1] !== undefined) end(null);
+    else word = (word ?? '') + (piece[2] ?? piece[3] ?? piece[4] ?? '');
+  }
+  end('');
+  return { commands, sure };
+}
+
+/** Where `words` end at the front of `args`, options between them passed over; 0 when they do not stand there. */
+function wordsEnd(args: readonly string[], words: string): number {
+  let i = 0;
+  for (const word of words.split(' ')) {
+    while (args[i] !== word && args[i]?.startsWith('-')) i += VALUED.has(args[i]!) ? 2 : 1;
+    if (args[i++] !== word) return 0;
+  }
+  return i;
+}
+
+/** The label of the check a command runs, past what wraps it; null for any other command, and for `make` and the like with more than one target. */
+function checkIn(words: readonly string[]): string | null {
+  for (let args = [...words]; ; ) {
+    while (ASSIGNMENT.test(args[0] ?? '')) args.shift();
+    // The program without its path or a package runner's version, and any Python.
+    args[0] = (args[0] ?? '').replace(/^.*\/|(?<=\w)@.*$/gs, '').replace(/^python[\d.]+$/, 'python');
+    const [text, label] = CHECKS.find(([w]) => wordsEnd(args, w) > 0) ?? [];
+    if (text !== undefined && label !== undefined) {
+      const more = /^(make|mvn|gradle)/.test(text) && /^[^-][^<>=]*$/.test(args[wordsEnd(args, text)] ?? '-');
+      return more || IDLE.test(args.join(' ')) ? null : label;
+    }
+    const wrapped = WRAPPERS.map((w) => wordsEnd(args, w)).find((n) => n > 0);
+    if (wrapped === undefined) return null;
+    args = args.slice(wrapped);
+    while (/^(-|\d+[smhd]?$)/.test(args[0] ?? '')) args.splice(0, VALUED.has(args[0]!) ? 2 : 1);
+  }
+}
+
+/** One entry a label: of several runs in one call, the worst result. */
+export const mergeChecks = (checks: readonly RowCheck[]): RowCheck[] =>
+  [...new Set(checks.map((c) => c.label))].slice(0, LIMITS.checks).map((label) => ({ label, result: CHECK_RESULTS.find((r) => checks.some((c) => c.label === label && c.result === r))! }));
+
+/**
+ * The known checks a shell line runs and how each ended. `passed` is the whole call's exit: true for 0, false for any other, null when
+ * not known. 0 is `passed` for each check of the last `&&` chain; any other is `failed` only for a check alone on its line but for
+ * what sets the shell up (SETUP). One piped, sent to the background, beside `||`, earlier in the line or in a line not read whole is `unknown`.
+ */
+export function checksOf(command: string, passed: boolean | null): RowCheck[] {
+  const { commands, sure } = commandsIn(command);
+  let chain = commands.length - 1;
+  while (chain > 0 && ['&&', '||', '|'].includes(commands[chain - 1]!.next)) chain--;
+  const certain = sure && passed !== null && commands.at(-1)?.next !== '&' && !commands.slice(Math.max(0, chain)).some((c) => c.next === '||');
+  const alone = commands.filter(({ words }) => !SETUP.has(words.find((w) => !ASSIGNMENT.test(w)) ?? 'set')).length === 1;
+  return mergeChecks(
+    commands.flatMap(({ words, next }, i) => {
+      const label = checkIn(words);
+      const own = certain && i >= chain && next !== '|' && commands[i - 1]?.next !== '|' && !LENIENT.test(words.join(' '));
+      return label === null ? [] : [{ label, result: own && passed ? 'passed' : own && alone ? 'failed' : 'unknown' }];
+    }),
+  );
 }
 
 /** "1 shell, 1 agent": a background wait counted by kind, as the activity feed's wait row reads it. */
@@ -1461,6 +1579,20 @@ export interface EditsReply {
 }
 export const EDITS_PAGE = 10_000;
 
+/** The latest run of one known check in a session: which, how it ended, when (its end, else its call's start), the loop and row that ran it. */
+export interface SessionCheck extends RowCheck {
+  t: number;
+  agentId: string | null;
+  rowId: string;
+  /** The session's `edit` events, any loop's, that started after `t`; null where they cannot be told apart from those before it (Fleet.checks). */
+  editsSince: number | null;
+}
+
+/** GET /sessions/:id/checks: the latest run of each check the session's record holds, newest first. */
+export interface ChecksReply {
+  checks: SessionCheck[];
+}
+
 /** One kept text. GET /sessions/:id/text, signed in: `row=<id>` gives a row's texts whole; `from=<t0>&until=<t0>` those of the rows started in that span, each cut as TEXT_PREVIEW says, `chars` its full length. */
 export interface KeptText {
   rowId: string;
@@ -1870,6 +2002,8 @@ export const LIMITS = {
   /** The record: rows a report, characters of one kept text (20,000 plus room for the cut-off marker), and of kept text over a whole report. */
   rows: 100,
   rowText: 20_100,
+  /** The checks one shell call names. */
+  checks: 20,
   rowTextChars: 120_000,
   /** Feedback: a tag, a value, a comment; and the reason an issue is closed with. */
   feedbackComment: 2000,
@@ -2189,6 +2323,13 @@ function hexOrNull(v: unknown, at: string, length: number): string | null {
   return v;
 }
 
+/** A call's checks, at most LIMITS.checks; one whose label or result this server does not know (a newer reporter's) is left out. */
+function rowChecks(v: unknown, at: string): { checks?: RowCheck[] } {
+  const sent = absent(v) ? [] : (list(v, at, Infinity) as (Partial<RowCheck> | null)[]);
+  const known = sent.slice(0, LIMITS.checks).flatMap((c) => (CHECKS.some(([, label]) => label === c?.label) && CHECK_RESULTS.includes(c!.result!) ? [{ label: c!.label!, result: c!.result! }] : []));
+  return known.length > 0 ? { checks: known } : {};
+}
+
 /** One row of the record, with the fields of its kind and no others; a text part that is empty is left out. */
 function rowOf(v: unknown, at: string): TraceRow {
   const [o, f] = fieldsOf(v, at);
@@ -2196,7 +2337,7 @@ function rowOf(v: unknown, at: string): TraceRow {
   const row: TraceRow = { id: f('id', line, LIMITS.id), kind, agentId: f('agentId', lineOrNull, LIMITS.id), t0: f('t0', finite), t1: f('t1', finiteOrNull) };
   if (kind === 'turn') row.end = f('end', pickOrNull, TURN_ENDS);
   else if (kind === 'request') Object.assign(row, { model: f('model', lineOrNull, LIMITS.short), effort: f('effort', lineOrNull, LIMITS.short), tokens: absent(o.tokens) ? null : f('tokens', tokenCounts), stop: f('stop', lineOrNull, LIMITS.short) });
-  else if (kind === 'tool') Object.assign(row, { tool: f('tool', line, LIMITS.short), outcome: f('outcome', pickOrNull, TOOL_OUTCOMES), exit: f('exit', finiteOrNull), callHash: f('callHash', hexOrNull, 8), errorHash: f('errorHash', hexOrNull, 64) });
+  else if (kind === 'tool') Object.assign(row, { tool: f('tool', line, LIMITS.short), outcome: f('outcome', pickOrNull, TOOL_OUTCOMES), exit: f('exit', finiteOrNull), callHash: f('callHash', hexOrNull, 8), errorHash: f('errorHash', hexOrNull, 64), ...f('checks', rowChecks) });
   else row.count = f('count', count);
   if (absent(o.text)) return row;
   const [parts, g] = f('text', fieldsOf);
