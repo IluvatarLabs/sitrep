@@ -104,7 +104,9 @@ usage, and the record: a row for each turn, model request and tool call, with yo
 issue, and the name each sign-in gave. History and the record are kept for as long as the retention settings say.
 
 By default no transcript is stored. The free text a report carries (a prompt's opening, a command, a failed tool's
-output) is redacted on the machine it comes from and cut to a fixed length, and the record's rows carry no text. An
+output) is redacted on the machine it comes from and cut to a fixed length, and the record's rows carry no text. A shell
+call's row names the known test and check commands it ran, each a label from a fixed list with passed, failed or unknown by
+the exit code: the session page's Checks fact, with the edits made since, is read from these, not from what the agent says. An
 app's traces keep no text at all: the server keeps only the names and figures it shows, and reads a tool call's input
 and a failed span's error only to fingerprint them, as a reporter does.
 

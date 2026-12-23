@@ -168,12 +168,16 @@ Press a session's name anywhere it shows: a card or row, the sidebar, Needs you,
 ![A session's page](tutorial/07-session.png)
 
 At the top are its state and name (**Rename** gives it another); machine, model and effort, path, repo and git state;
-and Resume, Fork and the session id to copy. Then its facts (cost, tokens, time, context, the last minute's trends), its
+and Resume, Fork and the session id to copy. Then its facts (cost, tokens, time, context, the last minute's trends, checks), its
 plan as a checklist, and its agents, shown by the switch above them:
 
 - **Timeline**: each loop on a line over time. **Hide done** takes the done agents off it.
 - **Agents**: the tree of agents, with their files.
 - **Turns**: the session's record, newest turn first.
+
+**Checks** says how the latest known test or check command ended, by its exit code, and how many file edits came after it:
+"npm test passed · 5 edits since". One whose exit code is not known, as when it was piped, reads "result unknown"; hover for
+every check. A Turns line names the checks its command ran.
 
 At the foot is the message box. An open question, permission or plan shows first, with its answer.
 
