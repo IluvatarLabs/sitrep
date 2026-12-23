@@ -29,7 +29,8 @@ import { pollRepo, type GitHeld } from '../../codex-reporter/src/git.js';
 import { readMachine } from '../../codex-reporter/src/machine.js';
 import { activityText, clip, clipFreeText, countsByTool, displayName, promptName, rawOf, shortName, summarizeCall, type QueuedRow } from '../../codex-reporter/src/report.js';
 import { Transport, type Post } from '../../codex-reporter/src/transport.js';
-import { CAPTURE_LEVELS, callHash, checksOf, errorKey, exitPassed, LIMITS, longLine, MAIN_LOOP, reporterOf } from '../../server/src/fleet/protocol.js';
+import { errorKey } from '../../server/src/fleet/errorKey.js';
+import { CAPTURE_LEVELS, callHash, checksOf, exitPassed, LIMITS, longLine, MAIN_LOOP, reporterOf } from '../../server/src/fleet/protocol.js';
 import type { ActivityEntry, ActivityEvent, CaptureLevel, ContextFill, MachineInfo, ModelUsage, Report, RespondInfo, SessionReport } from '../../server/src/fleet/protocol.js';
 import manifest from '../package.json' with { type: 'json' };
 

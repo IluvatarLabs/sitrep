@@ -13,10 +13,10 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { FormCreated, FormInfo, ModelRef, PermissionAsked, PermissionRequest, SessionInfo, SessionMessageAssistant, SessionMessageAssistantTool, SessionMessageIdle, SessionMessageInfo, SessionMessageToolStateCompleted, SessionMessageToolStateError, SessionStructuredError, TokenUsageInfo } from '@opencode/client';
 import { isMessageNotFoundError } from '@opencode/client';
+import { errorKey } from '../../server/src/fleet/errorKey.js';
 import {
   callHash,
   checksOf,
-  errorKey,
   exitPassed,
   LIMITS,
   longLine,

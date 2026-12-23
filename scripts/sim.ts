@@ -10,10 +10,10 @@
 import { createHash } from 'node:crypto';
 import os from 'node:os';
 import { parseArgs } from 'node:util';
+import { errorKey } from '../server/src/fleet/errorKey.ts';
 import {
   callHash,
   checksOf,
-  errorKey,
   MACHINE_HEADER,
   MAIN_LOOP,
   reporterOf,

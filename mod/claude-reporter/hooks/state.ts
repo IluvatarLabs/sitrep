@@ -9,7 +9,8 @@ import { clip, clipCall, clipFreeText, clipShown, evidenceLines, excerpt, failin
 import { lastSegment, resolvePath } from './git.ts';
 import { shortName, windowOf } from './models.ts';
 import { emptyPlan, setTitle, taskCreate, taskUpdate, todoWrite, withOwners, type PlanState } from './plan.ts';
-import { backgroundSummary, callHash, checksOf, EFFORTS, errorKey, exitPassed, LIMITS, MAIN_LOOP, type ActivityEntry, type ActivityEvent, type AgentReport, type AgentStatus, type BackgroundKind, type BackgroundTask, type BackgroundWait, type ContextFill, type Effort, type FilesReport, type GitInfo, type RateLimit, type RowCheck, type RowText, type ToolOutcome, type TraceRow } from './protocol.ts';
+import { errorKey } from './errorKey.ts';
+import { backgroundSummary, callHash, checksOf, EFFORTS, exitPassed, LIMITS, MAIN_LOOP, type ActivityEntry, type ActivityEvent, type AgentReport, type AgentStatus, type BackgroundKind, type BackgroundTask, type BackgroundWait, type ContextFill, type Effort, type FilesReport, type GitInfo, type RateLimit, type RowCheck, type RowText, type ToolOutcome, type TraceRow } from './protocol.ts';
 import { toolDenied } from './respond.ts';
 
 /** Two blowout signals on one loop this close together (a window-exceeded stop and the compaction it sets off) count once. */

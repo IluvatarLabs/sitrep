@@ -18,7 +18,7 @@ Read [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md) for the product map and [docs/
 
 ## Invariants
 
-- **Wire contract:** `server/src/fleet/protocol.ts` is the source of truth. Keep `mod/claude-reporter/hooks/protocol.ts` byte-identical (`npm run check:protocol`). Other reporters import from `server/src/fleet/protocol.ts` and `codex-reporter/src/` rather than copying helpers.
+- **Wire contract:** `server/src/fleet/protocol.ts` is the source of truth. Keep `mod/claude-reporter/hooks/protocol.ts` byte-identical, and its `errorKey.ts` to the server's (`npm run check:protocol`). Other reporters import from `server/src/fleet/protocol.ts` and `codex-reporter/src/` rather than copying helpers.
 - **Database migrations:** Append new migrations to `MIGRATIONS` in `server/src/fleet/db.ts`. Never edit, reorder, or drop a published migration.
 - **Standalone plugins:** Never edit or depend on a user's existing hook entries in `~/.claude/settings.json` or `~/.codex/hooks.json`. Never act on active user sessions.
 - **Claude plugin declarations:** `mod/claude-reporter/types/claude-code.d.ts` is Anthropic's and is `.gitignore`d (not distributed with SITREP). Copy your local declarations file there when type-checking `mod/claude-reporter/`; never commit it.

@@ -9,10 +9,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { errorKey } from '../../server/src/fleet/errorKey.js';
 import {
   callHash,
   checksOf,
-  errorKey,
   exitPassed,
   LIMITS,
   longLine,

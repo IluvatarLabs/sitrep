@@ -11,8 +11,8 @@ import { capture } from './config.js';
 import { clip, clipFreeText, joinRaw, LIMITS, type QueuedRow } from './report.js';
 import { threadOfFile, type AsyncQuestion, type ParsedLine, type RawUsage, type RawWindow, type RolloutRecord, type SentMessage } from './sessionFiles.js';
 import { JsonlTail } from './spool.js';
+import { errorKey } from '../../server/src/fleet/errorKey.js';
 import {
-  errorKey,
   mergeChecks,
   type ActivityEntry,
   type ActivityEvent,
@@ -900,7 +900,7 @@ export class Fleet {
 
   /**
    * A `command` item's outcome and exit code, the only source of either: completed with exit 0 or none `ok`, failed or
-   * a non-zero exit `failed`, declined `denied`; on a failed one, `errorHash` is the SHA-256 of its issue key (protocol errorKey over
+   * a non-zero exit `failed`, declined `denied`; on a failed one, `errorHash` is the SHA-256 of its issue key (errorKey over
    * its output), the output never sent at `trace`. They go onto the row of the call that ran it, sent again (the stored row
    * replaced) when that call has ended, else with its output: the call of its id, or, in code mode, where the model's one call is
    * a script (`exec`) and each command it runs has an id of its own (`exec-<uuid>`), the call open when the command ran. So a
