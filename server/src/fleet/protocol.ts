@@ -728,7 +728,7 @@ export function checksOf(command: string, passed: boolean | null): RowCheck[] {
   const { commands, sure } = commandsIn(command);
   let chain = commands.length - 1;
   while (chain > 0 && ['&&', '||', '|'].includes(commands[chain - 1]!.next)) chain--;
-  const certain = sure && passed !== null && commands.at(-1)?.next !== '&' && !commands.slice(Math.max(0, chain)).some((c) => c.next === '||');
+  const certain = sure && passed !== null && commands[commands.length - 1]?.next !== '&' && !commands.slice(Math.max(0, chain)).some((c) => c.next === '||');
   const alone = commands.filter(({ words }) => !SETUP.has(words.find((w) => !ASSIGNMENT.test(w)) ?? 'set')).length === 1;
   return mergeChecks(
     commands.flatMap(({ words, next }, i) => {

@@ -8,7 +8,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { pipeline } from 'node:stream';
 import zlib from 'node:zlib';
-import { callHash, LIMITS, RESPOND_LIMITS, type ServiceTier } from '../../server/src/fleet/protocol.js';
+import { callHash, checksOf, LIMITS, RESPOND_LIMITS, type RowCheck, type ServiceTier } from '../../server/src/fleet/protocol.js';
 import { capture } from './config.js';
 import { activityText, clip, clipFreeText, excerpt, promptName, rawText, redact, shortName, summarizeCall } from './report.js';
 import type { Line } from './spool.js';
@@ -205,14 +205,17 @@ export type RolloutRecord =
       /** Unless capture is `off`: the call's fingerprint (protocol callHash) over its input (inputOf). At `full`: that input. */
       hash?: string | null;
       input?: string;
+      /** The known checks a shell tool's call names, how they ended not known: only its `command` item says. */
+      checks?: RowCheck[];
     }
   /** `accepted`: the output is Codex's `{"accepted":true}`, which an async question call returns when it is shown. At `full`: the output. */
   | { kind: 'callOutput'; callId: string; spawnedId: string | null; accepted: boolean; output?: string }
   /**
    * `failed`: its status is `failed` or its exit code is not 0. `output`: its output, at `trace` only when it failed (for its issue
-   * key, never sent), at `full` always; `input`: at `full`, its command.
+   * key, never sent), at `full` always; `input`: at `full`, its command. `checks`: the known checks it ran (none when declined), by its
+   * exit code, which Codex gives as -1 for a command it did not see end.
    */
-  | { kind: 'command'; id: string; summary: string; status: string; exitCode: number | null; failed: boolean; output: string | null; input?: string }
+  | { kind: 'command'; id: string; summary: string; status: string; exitCode: number | null; failed: boolean; output: string | null; input?: string; checks: RowCheck[] }
   | { kind: 'fileChange'; id: string; paths: string[] }
   | { kind: 'spawned'; prompt: string; receivers: string[] }
   /** An agent message, as an activity entry's text; at `full`, the whole of it (`raw`). */
@@ -361,12 +364,12 @@ function parseJson(text: string): Obj | null {
   }
 }
 
-/** A shell command's argv as one line: the script of `<shell> -lc <script>`, else the words joined. */
-function commandLine(argv: unknown): string {
+/** A shell command's argv as one line: the script of `<shell> -lc <script>`, else the words joined, each `quoted` where the line is read as a shell reads it. */
+function commandLine(argv: unknown, quoted = false): string {
   if (!Array.isArray(argv)) return typeof argv === 'string' ? argv : '';
   const words = argv.filter((w): w is string => typeof w === 'string');
   if (words.length === 3 && /^-l?c$/.test(words[1]!)) return words[2]!;
-  return words.join(' ');
+  return (quoted ? words.map((w) => `'${w.replaceAll("'", "'\\''")}'`) : words).join(' ');
 }
 
 function recordOf(type: string, p: Obj): RolloutRecord | null {
@@ -481,12 +484,13 @@ function inputOf(p: Obj): string {
   return '';
 }
 
-/** A call's record fields: unless capture is `off`, its fingerprint; at `full`, its input too. */
-function callTrace(p: Obj, name: string): { hash?: string | null; input?: string } {
+/** A call's record fields: unless capture is `off`, its fingerprint and a shell tool's known checks; at `full`, its input too. */
+function callTrace(p: Obj, name: string): { hash?: string | null; input?: string; checks?: RowCheck[] } {
   if (capture === 'off') return {};
   const input = inputOf(p);
   const kept = fullText(input);
-  return { hash: callHash(name, input), ...(kept ? { input: kept } : {}) };
+  const args = p.type === 'local_shell_call' ? obj(p.action) : SHELL_TOOLS.has(name) ? parseJson(input) : null;
+  return { hash: callHash(name, input), ...(kept ? { input: kept } : {}), checks: checksOf(commandLine(args?.cmd ?? args?.command, true), null) };
 }
 
 /** A paginated-history item (`TurnItem`, tagged with its PascalCase variant name). */
@@ -502,7 +506,9 @@ function itemOf(item: Obj | null): RolloutRecord | null {
       const output = capture === 'full' || (capture === 'trace' && failed) ? rawText(str(item.aggregated_output) ?? '') || null : null;
       const command = commandLine(item.command);
       const input = fullText(command);
-      return { kind: 'command', id: str(item.id) ?? '', summary: summarizeCall('Shell', { command }), status, exitCode, failed, output, ...(input ? { input } : {}) };
+      const passed = status === 'completed' && exitCode === 0 ? true : exitCode !== null && exitCode > 0 ? false : null;
+      const checks = capture === 'off' || status === 'declined' ? [] : checksOf(commandLine(item.command, true), passed);
+      return { kind: 'command', id: str(item.id) ?? '', summary: summarizeCall('Shell', { command }), status, exitCode, failed, output, ...(input ? { input } : {}), checks };
     }
     case 'FileChange': {
       const changes = obj(item.changes);

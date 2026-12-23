@@ -11,6 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   callHash,
+  checksOf,
   errorKey,
   LIMITS,
   longLine,
@@ -526,6 +527,9 @@ function toolRow(s: Session, l: Loop, d: ToolDetail, status: number, idx: number
     status === DONE ? (unknownExit ? null : d.exit ? 'failed' : 'ok') : status === ERROR ? (denied ? 'denied' : 'failed') : status === CANCELLED ? 'interrupted' : null;
   const error = outcome !== 'failed' ? '' : shell ? commandOutput(d.error ?? d.output ?? '') : (d.error ?? d.output ?? '');
   const key = errorKey(d.tool, error, shell);
+  // No exit code: a command cancelled, still running in the background, or whose result does not say.
+  const line = shell && !denied ? safe(() => JSON.parse(d.input) as Record<string, unknown>)?.CommandLine : null;
+  const checks = typeof line === 'string' ? checksOf(line, d.exit === null ? null : d.exit === 0) : [];
   return {
     id: `${l.id}:${d.callId}`,
     kind: 'tool',
@@ -537,6 +541,7 @@ function toolRow(s: Session, l: Loop, d: ToolDetail, status: number, idx: number
     exit: d.exit,
     callHash: callHash(d.tool, d.input),
     errorHash: key && sha256(key),
+    ...(checks.length > 0 ? { checks } : {}),
     ...rawOf(capture, { input: d.input, output: d.error ?? d.output ?? undefined }),
   };
 }
