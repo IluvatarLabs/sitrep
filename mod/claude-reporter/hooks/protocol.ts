@@ -560,30 +560,63 @@ const BARE_TIMEOUT = /^command timed out after \d+ seconds?\.?$/i;
 /** Maximum error prefix inspected before normalization so long tool outputs stay O(1) while paths collapse before the 80-char cut. */
 const ERROR_NORM_RAW = 512;
 
-/** Volatile tokens normalized before hashing so identical errors across paths, lines, timestamps, or runs group into one issue. */
+/**
+ * Volatile tokens normalized before hashing so identical errors across paths, lines, times or runs group into one issue: the kinds
+ * Sentry's grouping blanks (sentry/grouping/parameterization.py), and absolute paths. What names the fault stays: a quoted name or
+ * relative path (`Cannot find module 'react-dom/client.js'`), an error code, a port that is not an ephemeral one.
+ */
 const ERROR_NORM: readonly (readonly [RegExp, string])[] = [
-  [/\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b/g, '<time>'],
+  [/\b\d{4}[-/]\d{2}[-/]\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?/g, '<time>'],
+  [/(?<![\d:])\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?![\d:])/g, '<time>'],
   [/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '<uuid>'],
+  [/(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.]\d)/g, '<ip>'],
   [/\b[A-Za-z]:\\(?:[^\s\\'"`<>|:]+\\)*[^\s\\'"`<>|:]+(?::\d+(?::\d+)?)?/g, '<path>'],
-  [/(?<![A-Za-z0-9_:/])(?:(?:file:\/\/)?\/[\w.@+-]+|~|\.\.?)(?:\/[\w.@+-]+)+(?::\d+(?::\d+)?)?/g, '<path>'],
-  [/(?<![\w.@:/-])[\w.@-]+(?:\/[\w.@-]+)+\.[A-Za-z][A-Za-z0-9]{0,7}(?::\d+(?::\d+)?)?(?![\w+])/g, '<path>'],
+  [/(?<![A-Za-z0-9_:/])(?:(?:file:\/\/)?\/[\w.@+-]+|~)(?:\/[\w.@+-]+)+(?::\d+(?::\d+)?)?/g, '<path>'],
+  [/(?<![\w:/'"`])\.\.?(?:\/[\w.@+-]+)+(?::\d+(?::\d+)?)?/g, '<path>'],
+  [/(?<![\w.@:/'"`-])[\w.@-]+(?:\/[\w.@-]+)+\.[A-Za-z][A-Za-z0-9]{0,7}(?::\d+(?::\d+)?)?(?![\w+])/g, '<path>'],
   [/\bline\s+\d+(?:,\s*col(?:umn)?\s+\d+)?\b/gi, 'line <n>'],
+  [/\(\d+,\s?\d+\)/g, '(<n>,<n>)'],
   [/:\d+:\d+\b/g, ':<n>:<n>'],
+  [/(?<=^|\s)\d+:\d+(?=\s)/g, '<n>:<n>'],
+  [/:(?:3[2-9]|[4-6]\d)\d{3}\b/g, ':<port>'],
   [/\bpid[:=\s]+\d+\b/gi, 'pid <n>'],
-  [/\b(?:0x[0-9a-f]+|(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,})\b/gi, '<hex>'],
+  [/\b\d+(?:\.\d+)?(?:ms|[smh]| ?(?:milli)?seconds?| ?minutes?| ?hours?)\b(?: \d+(?:\.\d+)?(?:ms|[smh])\b)*/g, '<duration>'],
+  [/\b(?:0x[0-9a-f]+|(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,})\b/gi, '<hex>'],
+  [/(?<![A-Za-z0-9])(?=[A-Za-z0-9]{10})(?=(?:[A-Za-z]+\d+){2}|(?:\d+[A-Za-z]+){2})[A-Za-z0-9]+/g, '<id>'],
   [/\b\d{6,}\b/g, '<n>'],
 ];
 
+const TRACEBACK = 'Traceback (most recent call last):';
+
 /**
- * What a failed call's issue is keyed by: its tool and the first 80 characters of its normalized error (paths, UUIDs, timestamps,
- * line/column numbers, hex IDs, and long numbers collapsed so recurring failures group together). Null when the error is blank,
- * or a shell's is only the timeout sentence: such a call joins no issue. The reporter sends this key's SHA-256 as the row's
- * `errorHash`, never the key.
+ * The line that names the fault where a failed command's output states it below other text, else the output itself: a Python
+ * traceback's exception (its first line back at the margin after the last traceback's frames; one with no message has the source
+ * line that raised it added), or pytest's first `FAILED` or `ERROR` summary line. Both begin alike whatever went wrong.
+ */
+function faultOf(text: string): string {
+  const at = text.lastIndexOf(TRACEBACK);
+  if (at >= 0) {
+    const lines = text.slice(at + TRACEBACK.length).split('\n').slice(1);
+    const end = lines.findIndex((l) => /^\S/.test(l));
+    if (end >= 0) {
+      const raised = lines[end]!.trim();
+      const source = /^[\w.]+$/.test(raised) ? lines.slice(0, end).reverse().find((l) => /[^\s^~]/.test(l)) : undefined;
+      return source === undefined ? raised : `${raised}: ${source.trim()}`;
+    }
+  }
+  return /^(?:FAILED|ERROR) \S+\.py\b.*$/m.exec(text)?.[0] ?? text;
+}
+
+/**
+ * What a failed call's issue is keyed by: its tool and the first 80 characters of the line that names its fault (faultOf), with
+ * its volatile tokens (ERROR_NORM) collapsed so recurring failures group together. Null when the error is blank, or a shell's is
+ * only the timeout sentence: such a call joins no issue. The reporter sends this key's SHA-256 as the row's `errorHash`, never
+ * the key.
  */
 export function errorKey(tool: string, error: string, shell: boolean): string | null {
   const text = error.trim();
   if (text === '' || (shell && BARE_TIMEOUT.test(text))) return null;
-  let norm = Array.from(text).slice(0, ERROR_NORM_RAW).join('').replace(/\s+/g, ' ');
+  let norm = Array.from(faultOf(text).slice(0, 2 * ERROR_NORM_RAW)).slice(0, ERROR_NORM_RAW).join('').replace(/\s+/g, ' ');
   for (const [re, replacement] of ERROR_NORM) norm = norm.replace(re, replacement);
   return `${tool}: ${Array.from(norm).slice(0, 80).join('')}`;
 }

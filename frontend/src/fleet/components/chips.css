@@ -352,6 +352,9 @@
   font-weight: 600;
   color: var(--fail);
 }
+.pw-pace {
+  color: var(--warn-text);
+}
 .pw-win[data-stale] .pw-pct {
   color: var(--muted);
 }

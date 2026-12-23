@@ -1266,14 +1266,15 @@ class Simulator {
     return !away || [...s.id].reduce((sum, c) => sum + c.charCodeAt(0), 0) % 4 !== 0;
   }
 
-  /** One provider account's plan windows on one machine: the same for every session there, climbing with time. */
+  /** One provider account's plan windows on one machine, both part-way through: the same for every session there, climbing with time. */
   private rateLimitsOf(s: SimSession): RateLimit[] {
     const base = (s.machine.index * 23 + (s.provider === 'codex' ? 11 : 0)) % 60;
     const climb = this.tickN / (this.config.chaos ? 6 : 40);
     const pct = (v: number) => Math.min(100, Math.round(v * 10) / 10);
+    const measuredAt = new Date(this.now()).toISOString();
     return [
-      { kind: 'five_hour', percentUsed: pct(base + climb), resetsAt: new Date(this.t0 + 5 * 3600_000).toISOString() },
-      { kind: 'seven_day', percentUsed: pct(base / 3 + climb / 8), resetsAt: new Date(this.t0 + 7 * 86400_000).toISOString() },
+      { kind: 'five_hour', percentUsed: pct(base + climb), resetsAt: new Date(this.t0 + 3 * 3600_000).toISOString(), measuredAt },
+      { kind: 'seven_day', percentUsed: pct(base / 3 + climb / 8), resetsAt: new Date(this.t0 + 6 * 86400_000).toISOString(), measuredAt },
     ];
   }
 
