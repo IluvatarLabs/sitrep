@@ -211,7 +211,8 @@ On a desktop the page works too, and its switch turns these notices on for that 
   limit. Press them for the usage panel: spend by model for today, the last 7 days or all time (ended sessions
   included), cost per minute and output tokens per second. It stays open or closed as you leave it.
 - **Each machine** heads its sessions in the Fleet with its spend today, its share of the day's spend, and its plan
-  windows with their resets.
+  windows with their resets. A window that would run out before its reset, at its average pace so far, says when instead
+  ("runs out ~14:30"): a rough time, which a burst of work brings nearer.
 - **Each session** shows its cost on its card or row and in its facts. **Sort** by Spend to compare them.
 - **Prices**, in Settings, shows what each model costs, long-context and fast-mode lines included.
 
@@ -244,8 +245,14 @@ ended and your feedback. Each opens read-only, and **Delete** removes one.
 
 ![History](tutorial/11-history.png)
 
-**Group by** turns the list into one row a group (day, week, model, harness version, project, machine or feedback) with
-its sessions, typical duration, cost, turns and tool calls, and the share of calls that failed.
+**Group by** turns the list into one row a group (day, week, model, harness version, project, machine, feedback or agent
+type) with its sessions, their total est. cost and its share of the whole, a typical session's duration, cost, turns and
+tool calls, and the share of calls that failed. Except by day and week, the costliest group comes first. Only ended
+sessions count, each whole on the day it ended.
+
+By **Model**, the total is what the model itself cost, in agents too. By **Agent type**, there is a row for the main loop
+and one for each type of agent, each with what it used itself; sessions whose harness did not report an agent's usage
+have a row of their own, **Main loop + unreported agents**.
 
 ![History grouped by model](tutorial/13-history-group-by-model.png)
 

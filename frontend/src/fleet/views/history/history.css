@@ -24,6 +24,11 @@
 .hs-table tr > :first-child, .hs-tick + * { position: sticky; left: 0; z-index: 1; background: var(--sheet); }
 .hs-tick + * { left: 28px; }
 .hs-table input[type="checkbox"] { margin: 2px 0 0; accent-color: var(--ink); }
+/* The groups' nine columns, ten by agent type: their fixed widths, and at the least 160 px for the name, or 216 by agent type,
+   which holds "Claude Code general-purpose" whole: cut, its end is lost, and the end is the type. */
+.hs-groups { min-width: 968px; }
+.hs-groups.hs-by-agent { min-width: 1088px; }
+.hs-groups .hs-w-end { width: 120px; }
 .hs-w-model { width: 136px; }
 .hs-w-dur { width: 72px; }
 .hs-w-blow { width: 104px; }

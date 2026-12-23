@@ -89,7 +89,13 @@ That is all SITREP does to a session. It never controls a terminal, and never st
 - **Apps that send OpenTelemetry traces:** from the tokens on each model call's span, each call counted once.
 
 The server prices the tokens with LiteLLM's public price table, plus your own overrides. Every cost is an estimate and
-is marked "est.". Plan windows show each provider's limits as the harness reports them.
+is marked "est.". Plan windows show each provider's limits as the harness reports them, and when one runs out if its average
+pace so far uses it up before its reset.
+
+A session's cost includes its agents', and each agent's is its own alone, so the main loop's is what they leave.
+History's **Group by** Agent type adds these up over the ended sessions. Claude Code names the agent behind a request from
+2.1.310 on, and never a teammate in its own process; without the name, its cost stays with the main loop's and the row
+says so.
 
 ## What is stored
 

@@ -8,7 +8,7 @@
 // errors that recur in their place (Issues.tsx).
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { addDays } from "../../../../../server/src/fleet/days";
-import type { ExportFormat, GroupKey } from "../../../../../server/src/fleet/protocol";
+import { MAIN_AND_AGENTS, UNLISTED_AGENTS, type ExportFormat, type GroupKey } from "../../../../../server/src/fleet/protocol";
 import { Cost, ModelChip } from "../../components/Chips";
 import { IconChevron } from "../../components/Icons";
 import { PageNav } from "../../components/PageNav";
@@ -317,45 +317,83 @@ function SessionRow({ r, open, ticks, ranged, canDelete, onDeleted }: { r: Histo
   );
 }
 
-const GROUPS: Record<GroupKey | "none", string> = { none: "None", day: "Day", week: "Week", model: "Model", engine: "Harness version", project: "Project", machine: "Machine", feedback: "Feedback" };
+const GROUPS: Record<GroupKey | "none", string> = { none: "None", day: "Day", week: "Week", model: "Model", engine: "Harness version", project: "Project", machine: "Machine", feedback: "Feedback", agent: "Agent type" };
 const EXPORT_FORMATS_LABEL: Record<ExportFormat, string> = { raw: "Raw JSONL", "actuator-sft": "Actuator SFT", "actuator-decision": "Actuator Decision", "actuator-router": "Actuator Router" };
+/** What the columns of a group mean, by what it groups by where that changes it. */
 const TYPICAL = "The median of the group's sessions that have the figure";
+const TYPICAL_BY: Partial<Record<GroupKey, string>> = { model: "The median of the sessions with it as main model that have the figure", agent: "The median of the runs, one agent's or one main loop's, that have the figure" };
+const SESSIONS_BY: Partial<Record<GroupKey, string>> = { model: "Sessions with it as main model", agent: "Sessions they ran in" };
+const TOTAL = "Its ended sessions' est. costs added up, each whole on the day the session ended";
+const TOTAL_BY: Partial<Record<GroupKey, string>> = { model: "What the model itself cost in all the ended sessions, their agents' use of it included", agent: "What they used themselves in the ended sessions; an agent's own agents count under their types" };
+const SHARE = "Of the total est. cost of all the ended sessions, each counted once";
+const SHARE_BY: Partial<Record<GroupKey, string>> = { feedback: `${SHARE}. A session counts under each of its tags, so the shares can add up to more than 100%` };
+const LEFT_OUT = "Leaves out usage that has no price or was not reported";
+const NO_TOTAL = "Its usage has no price or was not reported";
+
+/** The groups by agent type that are no one type's (protocol MAIN_AND_AGENTS): as their rows name them, and what they are, which their titles say after the name. */
+const LOOPS: Record<string, readonly [name: string, title: string]> = {
+  [ORCHESTRATOR_ROW]: ["Main loop", "what the sessions used themselves, their agents left out"],
+  [MAIN_AND_AGENTS]: ["Main loop + unreported agents", "in sessions with an agent whose own usage was not reported, which cannot be told from the main loop's"],
+  [UNLISTED_AGENTS]: ["Agents, type not reported", "named by Claude Code's telemetry, but not listed by their session"],
+};
 
 /**
- * A group as its row names it, from the server's key for it (history.ts keysOf), which is the row's title: a day and a week (its
- * Monday) as days read; a model by its name (logic modelIdName); and a harness with its version as Compare names one (its key:
- * the harness's name, a space, the version or "—"; a harness's name has no space).
+ * A group as its row names it, from the server's key for it (history.ts keysOf, loopEntries), which is the row's title: a day and
+ * a week (its Monday) as days read; a model by its name (logic modelIdName); and a harness with its version as Compare names one
+ * (its key: the harness's name, a space, the version or "—"; a harness's name has no space), as an agent type is with its harness.
  */
 function groupName(by: GroupKey, key: string): string {
   if (by === "day" || by === "week") return dayLabel(key);
   if (by === "model") return modelIdName(key);
+  if (by === "agent" && LOOPS[key]) return LOOPS[key][0];
   const cut = key.indexOf(" ");
-  return by === "engine" && cut > 0 ? `${providerInfo(key.slice(0, cut)).app}${key.slice(cut)}` : key;
+  return (by === "engine" || by === "agent") && cut > 0 ? `${providerInfo(key.slice(0, cut)).app}${key.slice(cut)}` : key;
 }
 
-/** The range's sessions as groups (HistoryGroup), one row each: how many, and what one typically took. */
+/**
+ * The range's sessions as groups (HistoryGroup), one row each: how many, what they cost in all and of all, and what one
+ * typically took. By agent type a group is loops, with how many agents they are, and its typical figures are one loop's.
+ */
 function Groups({ by, rows }: { by: GroupKey; rows: HistoryGroup[] }) {
+  const typical = TYPICAL_BY[by] ?? TYPICAL;
+  const shareWhy = rows.some((g) => g.totalUsd === null || g.totalPartial) ? "Approximate: some of the usage has no price or was not reported" : undefined;
+  // Why a typical figure is not there: a model only agents used is no session's main model; an agent has no turns of its own.
+  const none = (g: HistoryGroup, why: string) => <Unknown reason={g.sessions === 0 ? "No session has it as its main model" : why} />;
   return (
     <>
       <div className="hs-scroll">
-        <table className="hs-table">
+        <table className={`hs-table hs-groups${by === "agent" ? " hs-by-agent" : ""}`}>
           <colgroup>
             <col />
             <col className="hs-w-dur" />
-            <col className="hs-w-model" />
-            <col className="hs-w-model" />
+            {by === "agent" ? <col className="hs-w-agents" /> : null}
+            <col className="hs-w-blow" />
+            <col className="hs-w-agents" />
             <col className="hs-w-end" />
-            <col className="hs-w-model" />
+            <col className="hs-w-end" />
+            <col className="hs-w-blow" />
+            <col className="hs-w-end" />
             <col className="hs-w-blow" />
           </colgroup>
           <thead>
             <tr>
               <th scope="col">{GROUPS[by]}</th>
-              <th scope="col" className="sv-n">
+              <th scope="col" className="sv-n" title={SESSIONS_BY[by]}>
                 Sessions
               </th>
+              {by === "agent" ? (
+                <th scope="col" className="sv-n">
+                  Agents
+                </th>
+              ) : null}
+              <th scope="col" className="sv-n" title={TOTAL_BY[by] ?? TOTAL}>
+                Total est. cost
+              </th>
+              <th scope="col" className="sv-n" title={SHARE_BY[by] ?? SHARE}>
+                Share
+              </th>
               {["Typical duration", "Typical est. cost", "Typical turns", "Typical tool calls"].map((name) => (
-                <th key={name} scope="col" className="sv-n" title={TYPICAL}>
+                <th key={name} scope="col" className="sv-n" title={typical}>
                   {name}
                 </th>
               ))}
@@ -368,17 +406,22 @@ function Groups({ by, rows }: { by: GroupKey; rows: HistoryGroup[] }) {
             {rows.map((g) => (
               <tr key={g.key}>
                 <th scope="row">
-                  <div className="hs-cut" title={g.key}>
+                  <div className="hs-cut" title={by === "agent" ? [groupName(by, g.key), LOOPS[g.key]?.[1]].filter(Boolean).join(": ") : g.key}>
                     {groupName(by, g.key)}
                   </div>
                 </th>
                 <td className="sv-n">{g.sessions}</td>
-                <td className="sv-n">{fmtSpan(g.durationSec)}</td>
+                {by === "agent" ? <td className="sv-n">{g.agents || null}</td> : null}
+                <td className="sv-n">{g.totalUsd === null ? <Unknown reason={NO_TOTAL} /> : <Cost s={{ costUsd: g.totalUsd, costPartial: g.totalPartial, costReason: null, model: null }} why={LEFT_OUT} />}</td>
+                <td className="sv-n" title={g.share === null ? undefined : shareWhy}>
+                  {g.share === null ? <Unknown reason={g.totalUsd === null ? NO_TOTAL : "The sessions cost nothing"} /> : g.share > 0 && g.share < 0.005 ? "<1%" : fmtPct(g.share * 100)}
+                </td>
+                <td className="sv-n">{g.durationSec === null ? none(g, "Not reported") : fmtSpan(g.durationSec)}</td>
                 {/* As a session's cost reads (Chips Cost): "$817+" where a cost it was taken from leaves out unpriced usage. */}
-                <td className="sv-n">{g.costUsd === null ? <Unknown reason="No session in the group has a cost" /> : <Cost s={{ costUsd: g.costUsd, costPartial: g.costPartial, costReason: null, model: null }} />}</td>
-                <td className="sv-n">{g.turns ?? <Unknown reason={NO_RECORD} />}</td>
-                <td className="sv-n">{g.toolCalls ?? <Unknown reason={NO_RECORD} />}</td>
-                <td className="sv-n">{g.failedShare === null ? <Unknown reason={g.toolCalls === null ? NO_RECORD : NO_OUTCOME} /> : fmtPct(g.failedShare * 100)}</td>
+                <td className="sv-n">{g.costUsd === null ? none(g, by === "agent" ? NO_TOTAL : "No session in the group has a cost") : <Cost s={{ costUsd: g.costUsd, costPartial: g.costPartial, costReason: null, model: null }} />}</td>
+                <td className="sv-n">{g.turns ?? none(g, g.agents > 0 ? "Turns are the main loop's" : NO_RECORD)}</td>
+                <td className="sv-n">{g.toolCalls ?? none(g, by === "agent" ? "Not reported" : NO_RECORD)}</td>
+                <td className="sv-n">{g.failedShare === null ? none(g, by === "agent" ? "Counted for a session, not for each of its loops" : g.toolCalls === null ? NO_RECORD : NO_OUTCOME) : fmtPct(g.failedShare * 100)}</td>
               </tr>
             ))}
           </tbody>
@@ -714,7 +757,7 @@ export function HistoryPage(props: Partial<ViewProps>) {
       <header className="ui-view-head">
         <h1>History</h1>
         <DayNav day={day} to={address.to} today={today} go={go} />
-        {list.state === "ok" && picked?.length !== 0 ? <p className="ui-view-meta hs-count">{plural(list.data.total, "session")}</p> : null}
+        {list.state === "ok" && picked?.length !== 0 ? <p className="ui-view-meta hs-count">{plural(list.data.total, "ended session")}</p> : null}
       </header>
       <div className="sv-bar">
         {switcher}

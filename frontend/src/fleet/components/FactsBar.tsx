@@ -7,7 +7,7 @@ import { useState, type PointerEvent, type ReactNode } from "react";
 import { reporterOf } from "../../../../server/src/fleet/protocol";
 import { areaPoints, indexAt, seriesPoints, windowMean, xOf } from "../chart";
 import { fmtSpan, fmtTok, plural } from "../format";
-import { limitFigure, limitLevel, limitWords, resetWords, staleWords } from "../limits";
+import { limitFigure, limitLevel, limitWords, paceWords, resetWords, staleWords } from "../limits";
 import { agentElapsedSec, AGENTS_HINT, COST_HINT_SESSION, sessionCounts, sessionElapsedSec, sessionTokens, TOKENS_HINT, tokensKnown } from "../logic";
 import type { SessionView } from "../types";
 import { Unknown } from "../ui/Unknown";
@@ -115,9 +115,11 @@ function LimitsValue({ s, now }: { s: SessionView; now: number }) {
     <Tip text={`${s.rateLimits.map((l) => limitWords(l, s.provider, now)).join("; ")}.`} className="sv-flims">
       {s.rateLimits.map((l) => {
         const stale = staleWords(l, now);
+        const pace = paceWords(l, now);
         return (
           <span key={l.kind} className="sv-limw">
             <span className={`sv-lim ${stale ? "stale" : limitLevel(l.percentUsed)}`}>{limitFigure(l)}</span>
+            {pace ? <span className="sv-lim hot">{pace}</span> : null}
             <span className="sv-fsoft">{stale ?? resetWords(l, now) ?? <Unknown reason="Reset not reported" />}</span>
           </span>
         );

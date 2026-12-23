@@ -5,10 +5,10 @@ import { setImmediate } from 'node:timers/promises';
 import { randomBytes } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import path from 'node:path';
-import { rowView, type EditRow, type EventFilter, type EventRow, type FleetDb, type IssueCount, type IssueStateRow, type SessionRow, type StoredRow } from './db.js';
+import { rowView, type AgentUsageRow, type EditRow, type EventFilter, type EventRow, type FleetDb, type IssueCount, type IssueStateRow, type SessionRow, type StoredRow } from './db.js';
 import { activityView, computeKpis, costParts, costReasonOf, firstMinuteSecond, fromJson, isUnused, lastCompleteSecond, MESSAGE_LIMIT, MESSAGE_WINDOW_MS, messageView, nameOf, projectOf, providerOf, recordOf, resumeCommand, SERIES_POINTS, sessionView, wholeSeconds, type DeriveConfig } from './derive.js';
 import { COLLISION_WINDOW_MS, collidingEdit, collisionsFor, loopName, needsSomeone, repeated, REPEAT_RULE, REPEAT_RUN, type CallRun } from './alerts.js';
-import { filterHistory, groupHistory, type GroupFacts, type HistoryFilter } from './history.js';
+import { filterHistory, groupHistory, loopEntries, modelCosts, sessionEntries, type GroupEntry, type GroupFacts, type HistoryFilter } from './history.js';
 import { addDays, localDay } from './days.js';
 import { REPORTER_SUPPORT, checkReporter, serverBuild, serverVersion, supportFor } from './compat.js';
 import { ingestReport, ingestRequests, type IngestResult } from './ingest.js';
@@ -550,11 +550,20 @@ export class Fleet {
     return rows.map((row) => this.historyOf(row, feedback.get(row.id) ?? []));
   }
 
-  /** Those sessions as groups (history.ts groupHistory), and how many sessions there are in all. */
+  /** Those sessions, or by agent type their loops, as groups (history.ts groupHistory), and how many sessions there are in all. */
   historyGroups(from: number, to: number, by: GroupKey, machines: readonly string[] = [], filter: HistoryFilter = {}, signedIn = false): { groups: HistoryGroup[]; total: number } {
     const { rows } = this.left(from, to, machines, filter, signedIn);
     const feedback = this.feedbackBySession(rows);
-    return { groups: groupHistory(rows.map((row) => this.groupFacts(row, feedback.get(row.id) ?? [])), by), total: rows.length };
+    const facts = rows.map((row) => this.groupFacts(row, feedback.get(row.id) ?? []));
+    const allUsd = facts.reduce((n, f) => n + (f.costUsd ?? 0), 0);
+    let entries: GroupEntry[];
+    if (by === 'agent') {
+      const agents = new Map<string, AgentUsageRow[]>(rows.map((row) => [row.id, []]));
+      for (const a of this.db.agentUsage([...agents.keys()])) agents.get(a.session_id)!.push(a);
+      entries = rows.flatMap((row, i) => loopEntries(this.pricing, row, facts[i]!, agents.get(row.id)!));
+    } else entries = facts.flatMap((f) => sessionEntries(f, by));
+    const costs = by === 'model' ? rows.flatMap((row) => modelCosts(this.pricing, row)) : entries;
+    return { groups: groupHistory(entries, costs, allUsd, by), total: rows.length };
   }
 
   /** The feedback on each of `rows`, by session: one read for all of them. */
@@ -569,6 +578,7 @@ export class Fleet {
     const endedAt = leftAt(row);
     const cost = costParts(this.pricing, row);
     return {
+      id: row.id,
       provider: providerOf(row),
       model: row.model,
       project: projectOf(row, this.cfg.home),
@@ -592,7 +602,6 @@ export class Fleet {
     const facts = this.groupFacts(row, feedback);
     return {
       ...facts,
-      id: row.id,
       nativeId: row.native_id,
       name: nameOf(row),
       modelFamily: family(row.model),
