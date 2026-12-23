@@ -89,7 +89,13 @@ That is all SITREP does to a session. It never controls a terminal, and never st
 - **Apps that send OpenTelemetry traces:** from the tokens on each model call's span, each call counted once.
 
 The server prices the tokens with LiteLLM's public price table, plus your own overrides. Every cost is an estimate and
-is marked "est.". Plan windows show each provider's limits as the harness reports them.
+is marked "est.". Plan windows show each provider's limits as the harness reports them, and when one runs out if its average
+pace so far uses it up before its reset.
+
+A session's cost includes its agents', and each agent's is its own alone, so the main loop's is what they leave.
+History's **Group by** Agent type adds these up over the ended sessions. Claude Code names the agent behind a request from
+2.1.310 on, and never a teammate in its own process; without the name, its cost stays with the main loop's and the row
+says so.
 
 ## What is stored
 
@@ -98,7 +104,9 @@ usage, and the record: a row for each turn, model request and tool call, with yo
 issue, and the name each sign-in gave. History and the record are kept for as long as the retention settings say.
 
 By default no transcript is stored. The free text a report carries (a prompt's opening, a command, a failed tool's
-output) is redacted on the machine it comes from and cut to a fixed length, and the record's rows carry no text. An
+output) is redacted on the machine it comes from and cut to a fixed length, and the record's rows carry no text. A shell
+call's row names the known test and check commands it ran, each a label from a fixed list with passed, failed or unknown by
+the exit code: the session page's Checks fact, with the edits made since, is read from these, not from what the agent says. An
 app's traces keep no text at all: the server keeps only the names and figures it shows, and reads a tool call's input
 and a failed span's error only to fingerprint them, as a reporter does.
 

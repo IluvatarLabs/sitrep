@@ -12,7 +12,8 @@ import { redactFreeText } from 'codex-reporter/redact';
 import type { Type } from 'protobufjs/light.js';
 import { serverVersion } from './compat.js';
 import type { SessionRow } from './db.js';
-import { callHash, errorKey, LIMITS, longLine, reporterOf, sessionKey, type MachineInfo, type Report, type RowText, type TraceRow, type UsageTokens } from './protocol.js';
+import { errorKey } from './errorKey.js';
+import { callHash, LIMITS, longLine, reporterOf, sessionKey, type MachineInfo, type Report, type RowText, type TraceRow, type UsageTokens } from './protocol.js';
 import { attributesOf, count, field, list, ms, str, type AnyValue, type ApiRequest } from './telemetry.js';
 
 /**

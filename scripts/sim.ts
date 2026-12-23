@@ -10,9 +10,10 @@
 import { createHash } from 'node:crypto';
 import os from 'node:os';
 import { parseArgs } from 'node:util';
+import { errorKey } from '../server/src/fleet/errorKey.ts';
 import {
   callHash,
-  errorKey,
+  checksOf,
   MACHINE_HEADER,
   MAIN_LOOP,
   reporterOf,
@@ -354,7 +355,7 @@ const ROW_QUEUE = 2000;
 const PROMPTS = ['Finish the current step and add a test for it', "This is broken again, why won't the build pass", 'Rebase on main and rerun the suite'];
 /** A later turn may correct the one before; a session never opens with it. */
 const CORRECTION = 'no, that is not what I asked for, keep the old endpoint';
-const COMMANDS = ['npm test', 'git status', 'npm run build'];
+const COMMANDS = ['npm test', 'git status', 'npm run build', 'npx tsc --noEmit', 'pytest -q | tail -5'];
 const ERRORS = ['Error: ENOENT: no such file or directory, open config.yaml', 'npm ERR! Test failed. See above for more details.', 'fatal: not a git repository'];
 const FILES = ['src/config.ts', 'src/settlement/retry.ts', 'README.md'];
 const PATTERNS = ['retry', 'lastActivityAt', '*.test.ts'];
@@ -1090,12 +1091,14 @@ class Simulator {
     const args = input ?? callInput(tool, this.rng);
     const error = this.rng.pick(ERRORS);
     const key = failed && known ? errorKey(tool, error, shell) : null;
+    const checks = shell ? checksOf(Object.values(JSON.parse(args) as Record<string, string>)[0] ?? '', known ? !failed : null) : [];
     this.row(
       s,
       {
         id: `tool-${String(++s.rowSeq)}`, kind: 'tool', agentId: a ? a.report.id : null, t0: now - this.rng.int(100, 4000), t1: now, tool,
         outcome: known ? (failed ? 'failed' : 'ok') : null, exit: known && shell ? Number(failed) : null,
         callHash: callHash(tool, args), errorHash: key === null ? null : createHash('sha256').update(key).digest('hex'),
+        ...(checks.length > 0 ? { checks } : {}),
       },
       { input: args, output: failed ? error : 'ok' },
     );
@@ -1266,14 +1269,15 @@ class Simulator {
     return !away || [...s.id].reduce((sum, c) => sum + c.charCodeAt(0), 0) % 4 !== 0;
   }
 
-  /** One provider account's plan windows on one machine: the same for every session there, climbing with time. */
+  /** One provider account's plan windows on one machine, both part-way through: the same for every session there, climbing with time. */
   private rateLimitsOf(s: SimSession): RateLimit[] {
     const base = (s.machine.index * 23 + (s.provider === 'codex' ? 11 : 0)) % 60;
     const climb = this.tickN / (this.config.chaos ? 6 : 40);
     const pct = (v: number) => Math.min(100, Math.round(v * 10) / 10);
+    const measuredAt = new Date(this.now()).toISOString();
     return [
-      { kind: 'five_hour', percentUsed: pct(base + climb), resetsAt: new Date(this.t0 + 5 * 3600_000).toISOString() },
-      { kind: 'seven_day', percentUsed: pct(base / 3 + climb / 8), resetsAt: new Date(this.t0 + 7 * 86400_000).toISOString() },
+      { kind: 'five_hour', percentUsed: pct(base + climb), resetsAt: new Date(this.t0 + 3 * 3600_000).toISOString(), measuredAt },
+      { kind: 'seven_day', percentUsed: pct(base / 3 + climb / 8), resetsAt: new Date(this.t0 + 6 * 86400_000).toISOString(), measuredAt },
     ];
   }
 

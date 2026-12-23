@@ -9,7 +9,8 @@ import { clip, clipCall, clipFreeText, clipShown, evidenceLines, excerpt, failin
 import { lastSegment, resolvePath } from './git.ts';
 import { shortName, windowOf } from './models.ts';
 import { emptyPlan, setTitle, taskCreate, taskUpdate, todoWrite, withOwners, type PlanState } from './plan.ts';
-import { backgroundSummary, callHash, EFFORTS, errorKey, LIMITS, MAIN_LOOP, type ActivityEntry, type ActivityEvent, type AgentReport, type AgentStatus, type BackgroundKind, type BackgroundTask, type BackgroundWait, type ContextFill, type Effort, type FilesReport, type GitInfo, type RateLimit, type RowText, type ToolOutcome, type TraceRow } from './protocol.ts';
+import { errorKey } from './errorKey.ts';
+import { backgroundSummary, callHash, checksOf, EFFORTS, exitPassed, LIMITS, MAIN_LOOP, type ActivityEntry, type ActivityEvent, type AgentReport, type AgentStatus, type BackgroundKind, type BackgroundTask, type BackgroundWait, type ContextFill, type Effort, type FilesReport, type GitInfo, type RateLimit, type RowCheck, type RowText, type ToolOutcome, type TraceRow } from './protocol.ts';
 import { toolDenied } from './respond.ts';
 
 /** Two blowout signals on one loop this close together (a window-exceeded stop and the compaction it sets off) count once. */
@@ -962,6 +963,25 @@ export interface CallEnd {
 }
 
 /**
+ * The known checks a Bash call ran (protocol checksOf). Its command ended with 0 only where the result has Claude Code's own record and
+ * that names no background task (asked for, sent there by the person, or by Claude Code at a timeout) and no `returnCodeInterpretation`,
+ * by which Claude Code takes an exit code of 1 for no error (a chain that ends in `grep` or `diff`, whichever command of it failed);
+ * with another code only where the result states it.
+ */
+function checksRun(args: string, result: unknown, outcome: ToolOutcome, exit: number | null): RowCheck[] {
+  let input: Record<string, unknown> | null = null;
+  try {
+    input = JSON.parse(args) as Record<string, unknown> | null;
+  } catch {
+    // Arguments not kept: nothing is known of the command.
+  }
+  if (typeof input?.command !== 'string' || outcome === 'denied') return [];
+  const record = result !== null && typeof result === 'object' ? (result as Record<string, unknown>) : null;
+  const zero = outcome === 'ok' && input.run_in_background !== true && record !== null && !record.backgroundTaskId && !record.returnCodeInterpretation;
+  return checksOf(input.command, zero || (outcome === 'failed' && exit ? exitPassed(exit) : null));
+}
+
+/**
  * A tool call's row: interrupted when it threw, else denied, interrupted where a Bash call's own result record says so (its
  * `interrupted` flag, read before the error flag an interrupt also sets) or where the result is Claude Code's own sentence for
  * a stopped call (toolStopped; read as failed, every Esc would be an issue), failed on an error result, or ok; the exit code a failed Bash call's text states (finishedCall); its call
@@ -980,6 +1000,8 @@ export function callRow(c: CallEnd, t1: number): { row: TraceRow; key: string | 
   const output = c.tool === 'Bash' && said !== undefined ? withoutExitLine(said) : said;
   const exit = c.tool === 'Bash' && res !== null ? (finishedCall(res).exitCode ?? null) : null;
   const row: TraceRow = { id: c.id, kind: 'tool', agentId: c.agentId ?? null, t0: c.t0, t1, tool: c.tool, outcome, exit, callHash: callHash(c.tool, c.args), errorHash: null };
+  const checks = c.tool === 'Bash' ? checksRun(c.args, res?.result, outcome, exit) : [];
+  if (checks.length > 0) row.checks = checks;
   return { row, key: outcome === 'failed' ? errorKey(c.tool, output ?? '', c.tool === 'Bash') : null, text: { input: c.args, output } };
 }
 

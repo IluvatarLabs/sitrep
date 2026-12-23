@@ -6,7 +6,7 @@
 // and sizes are the wall's (display.css).
 import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { ContextFigure, Cost, contextLevel, HarnessName } from "../../components/Chips";
-import { limitFigure, limitLevel, resetWords } from "../../limits";
+import { limitFigure, limitLevel, paceWords, resetWords } from "../../limits";
 import { providerInfo } from "../../provider";
 import { clockOf } from "../../respond";
 import { STREAM } from "../../shell/Bar";
@@ -70,8 +70,8 @@ export const problemFact = (w: ProblemWords): ReactNode => (w.file ? <AlsoEdited
 
 /**
  * The est. spend today and each harness's plan window nearest its limit, "7d 81% used", as the state bar says them
- * (StateBar SpendToday and nearestWindows: stale readings left out), with its reset from 75 %: the desk's tooltip says it, a wall
- * has none.
+ * (StateBar SpendToday and nearestWindows: stale readings left out), with when it runs out at its pace so far, or from 75 %
+ * its reset: the desk's tooltip says them, a wall has none.
  */
 export function FleetFigures({ fleet, now }: { fleet: FleetState; now: number }) {
   return (
@@ -79,13 +79,14 @@ export function FleetFigures({ fleet, now }: { fleet: FleetState; now: number })
       <SpendToday kpis={fleet.kpis} picked={null} />
       {nearestWindows(fleet.machines, now).map(({ provider, limit }) => {
         const level = limitLevel(limit.percentUsed);
+        const pace = paceWords(limit, now);
         const { Logo } = providerInfo(provider);
         return (
           <span key={provider} className="wv-win" data-level={level}>
             <Logo />
             <HarnessName provider={provider} spoken />
             {limitFigure(limit)}
-            {level === "ok" ? null : <span className="wv-reset">{resetWords(limit, now)}</span>}
+            {pace !== null || level !== "ok" ? <span className="wv-reset">{pace ?? resetWords(limit, now)}</span> : null}
           </span>
         );
       })}

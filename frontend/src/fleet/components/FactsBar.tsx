@@ -1,17 +1,21 @@
 // The session page's facts, two rows on fixed tracks so a cell never moves because another has nothing to say. Row one: Agents,
-// Est. cost, Tokens, Time, Agent time, and Context with its auto-compacts. Row two: the last 60 seconds of output tokens per second,
-// peak context and agents running as small charts in the facts' own size, the Reporter, and Limits with each window's reset. Each
-// value is said in the fewest words that fit, the rest on hover; Agents and Limits wrap between their items. The auto-compact
+// Est. cost, Tokens, Time, Agent time, Context with its auto-compacts, and the Reporter. Row two: the last 60 seconds of output tokens
+// per second, peak context and agents running as small charts in the facts' own size, Checks, and Limits with each window's reset. Each
+// value is said in the fewest words that fit, the rest on hover; Agents, Checks and Limits wrap between their items. The auto-compact
 // badge opens which loops were compacted. An explanation is the shared Tip, an unknown value the shared Unknown.
-import { useState, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { reporterOf } from "../../../../server/src/fleet/protocol";
 import { areaPoints, indexAt, seriesPoints, windowMean, xOf } from "../chart";
-import { fmtSpan, fmtTok, plural } from "../format";
-import { limitFigure, limitLevel, limitWords, resetWords, staleWords } from "../limits";
+import { fmtSpan, fmtTok, fmtWhen, plural } from "../format";
+import { limitFigure, limitLevel, limitWords, paceWords, resetWords, staleWords } from "../limits";
 import { agentElapsedSec, AGENTS_HINT, COST_HINT_SESSION, sessionCounts, sessionElapsedSec, sessionTokens, TOKENS_HINT, tokensKnown } from "../logic";
-import type { SessionView } from "../types";
+import { providerInfo } from "../provider";
+import type { ChecksReply, SessionCheck, SessionView } from "../types";
+import { Dots } from "../ui/Dots";
 import { Unknown } from "../ui/Unknown";
-import { ContextMeter, contextLevel, contextWord } from "../views/session/bits";
+import { Check, checkText, ContextMeter, contextLevel, contextWord } from "../views/session/bits";
+import { agentName } from "../views/session/trace";
+import { failure, getJson, type Load } from "../views/settings/api";
 import "../views/session/session.css";
 import { BlowBadge, Cost } from "./Chips";
 import { IconCompact, IconX } from "./Icons";
@@ -104,6 +108,72 @@ function ReporterValue({ s }: { s: SessionView }) {
   );
 }
 
+/** How often the checks are read again at most (ms): the record of a busy session moves every second. */
+const CHECKS_EVERY = 5000;
+
+/** The latest run of each known check in the session's record, newest first, read again when the record has moved (`seq`; null: no record). */
+function useChecks(sessionId: string, seq: number | null): Load<SessionCheck[]> {
+  const [got, setGot] = useState<Load<SessionCheck[]>>({ state: "loading" });
+  const [read, setRead] = useState(seq);
+  const newest = useRef(seq);
+  newest.current = seq;
+  useEffect(() => {
+    let current = true;
+    if (read !== null)
+      getJson<ChecksReply>(`/sessions/${encodeURIComponent(sessionId)}/checks`).then(
+        (r) => current && setGot({ state: "ok", data: r.checks }),
+        // The last list read stays when a later read fails.
+        (err: unknown) => current && setGot((was) => (was.state === "ok" ? was : { state: "error", message: failure(err) })),
+      );
+    const again = setInterval(() => setRead(newest.current), CHECKS_EVERY);
+    return () => {
+      current = false;
+      clearInterval(again);
+    };
+  }, [sessionId, read]);
+  return got;
+}
+
+/** The harnesses whose reporters send checks: those that say how a shell call ended. */
+const SENDS_CHECKS = new Set(["claude", "codex", "opencode", "pi", "antigravity"]);
+/** The first reporter version that sends them. */
+const CHECKS_FROM = "0.5.13";
+const CHECKS_NOTE = "Results come from the command line's exit code: unknown where it may be another command's, as in a pipe or after a failed cd, or where the run was stopped. Edits made by shell commands are not seen.";
+
+const editsText = (n: number): string => (n === 0 ? "no edits since" : `${plural(n, "edit")} since`);
+
+/** Why there is no check to show. */
+function noChecks(s: SessionView, got: Load<SessionCheck[]>): string {
+  if (!SENDS_CHECKS.has(s.provider)) return `Checks are not reported for ${providerInfo(s.provider).name}`;
+  if (s.record === null) return "No record of this session's calls is kept";
+  if (got.state === "loading") return "Not read yet";
+  if (got.state === "error") return `Could not read the checks: ${got.message}`;
+  if (s.reporterVersion.localeCompare(CHECKS_FROM, "en", { numeric: true }) < 0) return `This session's reporter is older than ${CHECKS_FROM}, the first to send checks`;
+  return "No known test or check command seen";
+}
+
+/**
+ * The newest check, or the newest that failed when the latest run of any did, with the edits made since a pass, and how many other
+ * checks ran; on hover every one, with when and by which loop. From the record, never from what an agent says of its tests.
+ */
+function ChecksValue({ s }: { s: SessionView }) {
+  const got = useChecks(s.id, s.record?.seq ?? null);
+  const checks = got.state === "ok" ? got.data : [];
+  const shown = checks.find((c) => c.result === "failed") ?? checks[0];
+  if (!shown) return <Unknown reason={noChecks(s, got)} />;
+  const loop = (id: string | null): string => {
+    const agent = s.agents.find((a) => a.id === id);
+    return id === null ? "main loop" : agent ? agentName(agent) : id;
+  };
+  const line = (c: SessionCheck): string => `${checkText(c)}: ${fmtWhen(c.t)}, ${loop(c.agentId)}, ${c.editsSince === null ? "edits since not known" : editsText(c.editsSince)}`;
+  return (
+    <Tip text={[...checks.map(line), CHECKS_NOTE].join("\n")} className="sv-fchecks">
+      <Dots items={[<Check c={shown} />, shown.result === "passed" && shown.editsSince !== null ? <span className="sv-fsoft">{editsText(shown.editsSince)}</span> : null]} />
+      {checks.length > 1 ? <span className="sv-fsoft">{`+${plural(checks.length - 1, "check")}`}</span> : null}
+    </Tip>
+  );
+}
+
 /**
  * The plan windows this session last reported: each window's short name and share used ("7d 95% used"), orange from
  * 75 % and red from 90 %, and when it resets, wrapping between windows; a stale reading muted, with when it was taken in the
@@ -115,9 +185,11 @@ function LimitsValue({ s, now }: { s: SessionView; now: number }) {
     <Tip text={`${s.rateLimits.map((l) => limitWords(l, s.provider, now)).join("; ")}.`} className="sv-flims">
       {s.rateLimits.map((l) => {
         const stale = staleWords(l, now);
+        const pace = paceWords(l, now);
         return (
           <span key={l.kind} className="sv-limw">
             <span className={`sv-lim ${stale ? "stale" : limitLevel(l.percentUsed)}`}>{limitFigure(l)}</span>
+            {pace ? <span className="sv-lim hot">{pace}</span> : null}
             <span className="sv-fsoft">{stale ?? resetWords(l, now) ?? <Unknown reason="Reset not reported" />}</span>
           </span>
         );
@@ -230,6 +302,9 @@ export function FactsBar({ s, now, readOnly, onAgent, compacts }: FactsProps) {
       <Cell label="Context">
         <ContextValue s={s} compacts={compacts} />
       </Cell>
+      <Cell label="Reporter" title={reporter ? reporter.text : `${reporterOf(s.provider)} ${s.reporterVersion || "version not reported"}${s.reporterBuild ? `, dev build ${s.reporterBuild}` : ""}`}>
+        <ReporterValue s={s} />
+      </Cell>
       <TrendCell label="Output/s" title="Output tokens per second, the mean of the last 10 seconds" unknown={notYet(tokensKnown(s))} name="Output tokens per second" values={tokensPerSec} format={(v) => `${fmtTok(v)}/s`} meanOf={10} />
       <TrendCell
         label="Peak context"
@@ -243,10 +318,10 @@ export function FactsBar({ s, now, readOnly, onAgent, compacts }: FactsProps) {
         marks={s.blowouts === null ? [] : blowoutSecondsAgo}
       />
       <TrendCell label="Subagents running" title="The agents it launched, not the main loop" unknown={readOnly ? ENDED : null} name="Subagents running" values={running} top={Math.max(4, Math.ceil(Math.max(0, ...running) / 2) * 2)} format={(v) => String(v)} />
-      <Cell label="Reporter" title={reporter ? reporter.text : `${reporterOf(s.provider)} ${s.reporterVersion || "version not reported"}${s.reporterBuild ? `, dev build ${s.reporterBuild}` : ""}`}>
-        <ReporterValue s={s} />
+      <Cell label="Checks" cls="sv-fwrap sv-fwide">
+        <ChecksValue s={s} />
       </Cell>
-      <Cell label="Limits" cls="sv-fwrap sv-flimits">
+      <Cell label="Limits" cls="sv-fwrap sv-fwide">
         <LimitsValue s={s} now={now} />
       </Cell>
     </div>

@@ -11,8 +11,9 @@ import { capture } from './config.js';
 import { clip, clipFreeText, joinRaw, LIMITS, type QueuedRow } from './report.js';
 import { threadOfFile, type AsyncQuestion, type ParsedLine, type RawUsage, type RawWindow, type RolloutRecord, type SentMessage } from './sessionFiles.js';
 import { JsonlTail } from './spool.js';
+import { errorKey } from '../../server/src/fleet/errorKey.js';
 import {
-  errorKey,
+  mergeChecks,
   type ActivityEntry,
   type ActivityEvent,
   type AgentStatus,
@@ -899,18 +900,27 @@ export class Fleet {
 
   /**
    * A `command` item's outcome and exit code, the only source of either: completed with exit 0 or none `ok`, failed or
-   * a non-zero exit `failed`, declined `denied`; on a failed one, `errorHash` is the SHA-256 of its issue key (protocol errorKey over
+   * a non-zero exit `failed`, declined `denied`; on a failed one, `errorHash` is the SHA-256 of its issue key (errorKey over
    * its output), the output never sent at `trace`. They go onto the row of the call that ran it, sent again (the stored row
    * replaced) when that call has ended, else with its output: the call of its id, or, in code mode, where the model's one call is
    * a script (`exec`) and each command it runs has an id of its own (`exec-<uuid>`), the call open when the command ran. So a
-   * command is never a second row beside its call, and a script's first failed command is how its call went. A command no call
-   * ran is its own row, at the one time the item records.
+   * command is never a second row beside its call, and a script's first failed command is how its call went, its row still
+   * taking the checks of the commands after it. A command no call ran is its own row, at the one time the item records.
    */
   private commandRow(t: Thread, r: Extract<RolloutRecord, { kind: 'command' }>, at: number): void {
     if (capture === 'off') return;
     const openId = [...t.fileLoop.open.keys()].at(-1);
-    const call = t.calls.get(r.id) ?? (openId === undefined ? undefined : t.calls.get(openId));
-    if (call?.outcome === 'failed') return;
+    const own = t.calls.get(r.id);
+    const call = own ?? (openId === undefined ? undefined : t.calls.get(openId));
+    // A call's own command says how the checks the call named ended; a script's commands each add theirs.
+    const ran = own ? r.checks : mergeChecks([...(call?.checks ?? []), ...r.checks]);
+    const checks = ran.length > 0 ? ran : undefined;
+    if (call?.outcome === 'failed') {
+      if (r.checks.length === 0) return;
+      this.keepCall(t, { ...call, checks });
+      if (call.t1 !== null) this.row(t, { ...call, checks });
+      return;
+    }
     const tool = call?.tool ?? 'Shell';
     const key = r.failed && r.output !== null ? errorKey(tool, r.output, true) : null;
     const said: RowText = capture === 'full' && r.output ? { output: r.output } : {};
@@ -921,6 +931,7 @@ export class Fleet {
       outcome: r.status === 'declined' ? 'denied' : r.failed ? 'failed' : r.status === 'completed' ? 'ok' : null,
       exit: r.exitCode,
       errorHash: key === null ? null : createHash('sha256').update(key).digest('hex'),
+      checks,
     };
     this.keepCall(t, row);
     if (!call || call.t1 !== null) this.row(t, row);
@@ -969,7 +980,7 @@ export class Fleet {
     t.responseAt ??= at;
     // Its row waits for its output (callOutput): a tool call is sent when it ends, as the tool Codex names it.
     if (capture !== 'off') {
-      this.keepCall(t, { id: r.callId, kind: 'tool', agentId: null, t0: at, t1: null, tool: r.name, outcome: null, exit: null, callHash: r.hash ?? null, errorHash: null, ...(r.input ? { raw: { input: r.input } } : {}) });
+      this.keepCall(t, { id: r.callId, kind: 'tool', agentId: null, t0: at, t1: null, tool: r.name, outcome: null, exit: null, callHash: r.hash ?? null, errorHash: null, ...(r.checks?.length ? { checks: r.checks } : {}), ...(r.input ? { raw: { input: r.input } } : {}) });
     }
     if (this.entriesFrom(t, 'file')) this.activityEntry(t, { at, kind: 'tool', text: r.summary, id: r.callId });
     if (r.spawnPrompt !== null) {

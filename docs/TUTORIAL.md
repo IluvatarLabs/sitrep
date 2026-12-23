@@ -168,12 +168,17 @@ Press a session's name anywhere it shows: a card or row, the sidebar, Needs you,
 ![A session's page](tutorial/07-session.png)
 
 At the top are its state and name (**Rename** gives it another); machine, model and effort, path, repo and git state;
-and Resume, Fork and the session id to copy. Then its facts (cost, tokens, time, context, the last minute's trends), its
+and Resume, Fork and the session id to copy. Then its facts (cost, tokens, time, context, the last minute's trends, checks), its
 plan as a checklist, and its agents, shown by the switch above them:
 
 - **Timeline**: each loop on a line over time. **Hide done** takes the done agents off it.
 - **Agents**: the tree of agents, with their files.
 - **Turns**: the session's record, newest turn first.
+
+**Checks** says how the newest known test or check command ended, by its exit code, and how many file edits came after it:
+"npm test passed · 5 edits since". One whose last run failed comes first. One whose own exit code is not known, as when it was
+piped, or joined by `&&` to a command that may have failed instead, reads "result unknown"; hover for every check. A Turns
+line names the checks its command ran.
 
 At the foot is the message box. An open question, permission or plan shows first, with its answer.
 
@@ -211,7 +216,8 @@ On a desktop the page works too, and its switch turns these notices on for that 
   limit. Press them for the usage panel: spend by model for today, the last 7 days or all time (ended sessions
   included), cost per minute and output tokens per second. It stays open or closed as you leave it.
 - **Each machine** heads its sessions in the Fleet with its spend today, its share of the day's spend, and its plan
-  windows with their resets.
+  windows with their resets. A window that would run out before its reset, at its average pace so far, says when instead
+  ("runs out ~14:30"): a rough time, which a burst of work brings nearer.
 - **Each session** shows its cost on its card or row and in its facts. **Sort** by Spend to compare them.
 - **Prices**, in Settings, shows what each model costs, long-context and fast-mode lines included.
 
@@ -244,8 +250,14 @@ ended and your feedback. Each opens read-only, and **Delete** removes one.
 
 ![History](tutorial/11-history.png)
 
-**Group by** turns the list into one row a group (day, week, model, harness version, project, machine or feedback) with
-its sessions, typical duration, cost, turns and tool calls, and the share of calls that failed.
+**Group by** turns the list into one row a group (day, week, model, harness version, project, machine, feedback or agent
+type) with its sessions, their total est. cost and its share of the whole, a typical session's duration, cost, turns and
+tool calls, and the share of calls that failed. Except by day and week, the costliest group comes first. Only ended
+sessions count, each whole on the day it ended.
+
+By **Model**, the total is what the model itself cost, in agents too. By **Agent type**, there is a row for the main loop
+and one for each type of agent, each with what it used itself; sessions whose harness did not report an agent's usage
+have a row of their own, **Main loop + unreported agents**.
 
 ![History grouped by model](tutorial/13-history-group-by-model.png)
 

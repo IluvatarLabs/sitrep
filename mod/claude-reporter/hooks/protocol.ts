@@ -537,6 +537,8 @@ export interface TraceRow {
   /** A tool call's two hashes (`callHash`, and the SHA-256 of `errorKey` on a failed call), sent in place of its input and its error. */
   callHash?: string | null;
   errorHash?: string | null;
+  /** A shell call: the known test and check commands it ran (`checksOf`), one entry a label; absent when it ran none. */
+  checks?: RowCheck[];
   /** A gap: how many rows were dropped here. */
   count?: number;
   /** Full capture only: the row's text, redacted on the machine, each part cut at 20,000 characters. */
@@ -554,38 +556,134 @@ export function callHash(tool: string, inputJson: string): string | null {
   return (h >>> 0).toString(16).padStart(8, '0');
 }
 
-/** A shell's timeout sentence with nothing else: it says nothing of what failed. */
-const BARE_TIMEOUT = /^command timed out after \d+ seconds?\.?$/i;
+// ---- checks: the known test and check commands a shell call ran --------------------------------
 
-/** Maximum error prefix inspected before normalization so long tool outputs stay O(1) while paths collapse before the 80-char cut. */
-const ERROR_NORM_RAW = 512;
+/** How a check ended, by its exit code, the worst first: `unknown` wherever the call's exit code is not certainly the check's. */
+const CHECK_RESULTS = ['failed', 'unknown', 'passed'] as const;
+export type CheckResult = (typeof CHECK_RESULTS)[number];
 
-/** Volatile tokens normalized before hashing so identical errors across paths, lines, timestamps, or runs group into one issue. */
-const ERROR_NORM: readonly (readonly [RegExp, string])[] = [
-  [/\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b/g, '<time>'],
-  [/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '<uuid>'],
-  [/\b[A-Za-z]:\\(?:[^\s\\'"`<>|:]+\\)*[^\s\\'"`<>|:]+(?::\d+(?::\d+)?)?/g, '<path>'],
-  [/(?<![A-Za-z0-9_:/])(?:(?:file:\/\/)?\/[\w.@+-]+|~|\.\.?)(?:\/[\w.@+-]+)+(?::\d+(?::\d+)?)?/g, '<path>'],
-  [/(?<![\w.@:/-])[\w.@-]+(?:\/[\w.@-]+)+\.[A-Za-z][A-Za-z0-9]{0,7}(?::\d+(?::\d+)?)?(?![\w+])/g, '<path>'],
-  [/\bline\s+\d+(?:,\s*col(?:umn)?\s+\d+)?\b/gi, 'line <n>'],
-  [/:\d+:\d+\b/g, ':<n>:<n>'],
-  [/\bpid[:=\s]+\d+\b/gi, 'pid <n>'],
-  [/\b(?:0x[0-9a-f]+|(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,})\b/gi, '<hex>'],
-  [/\b\d{6,}\b/g, '<n>'],
+/** One known check a shell call ran: a label from the fixed list (CHECKS) and its result, never the command or its output. */
+export interface RowCheck {
+  label: string;
+  result: CheckResult;
+}
+
+/** The commands known as checks, by the words they start with, from agent-trace (THIRD_PARTY_NOTICES.md); then other spellings of some. */
+const CHECKS: readonly (readonly [words: string, label: string])[] = [
+  ...[
+    'pytest', 'unittest', 'tox', 'nox', 'go test', 'cargo test', 'cargo nextest run', 'npm test', 'pnpm test', 'yarn test', 'bun test', 'bun run test', 'deno test', 'node --test',
+    'jest', 'vitest', 'mocha', 'playwright test', 'rspec', 'phpunit', 'mvn test', 'mvn verify', 'gradle test', 'dotnet test', 'swift test', 'mix test', 'make test',
+    'ruff check', 'flake8', 'pylint', 'mypy', 'pyright', 'black --check', 'eslint', 'tsc', 'prettier --check', 'golangci-lint run', 'go vet', 'go build', 'shellcheck', 'dotnet build',
+    'cargo clippy', 'cargo check', 'cargo build', 'cargo fmt --check', 'npm run lint', 'npm run typecheck', 'npm run build', 'pnpm lint', 'pnpm typecheck', 'pnpm build',
+    'yarn lint', 'yarn typecheck', 'yarn build', 'bun run lint', 'bun run typecheck', 'bun run build', 'make lint', 'make check',
+  ].map((words) => [words, words] as const),
+  ['py.test', 'pytest'], ['npm t', 'npm test'], ['npm run test', 'npm test'], ['pnpm run test', 'pnpm test'], ['pnpm run lint', 'pnpm lint'], ['pnpm run typecheck', 'pnpm typecheck'],
+  ['pnpm run build', 'pnpm build'], ['yarn run test', 'yarn test'], ['gradlew test', 'gradle test'],
 ];
+/** What runs the command after it. */
+const WRAPPERS = ['env', 'time', 'nice', 'timeout', 'npx', 'bunx', 'uvx', 'uv run', 'poetry run', 'pipenv run', 'bundle exec', 'pnpm exec', 'yarn exec', 'python -m'];
+/** The options that take the next word as their value; any other option is taken to stand alone. */
+const VALUED = new Set('-C --dir --cwd --prefix --project --directory -w --workspace -F --filter -p --package --with --extra --group --python --manifest-path -f --file'.split(' '));
+/** Arguments with which a check only says what it is or would do, or sets itself up, so none ran. */
+const IDLE =
+  /(^| )(-h|-V|--(help|version|co|collect-only|list(Tests|FilesOnly|-(?!different)[-\w]+)?|show-?([cC]onfig|files|settings)|print-config|init|clean|clear-?[cC]ache|no-run|dry(-run)?|just-print|recon|question|touch|fixtures|markers|setup-(only|plan)|no-?test|install-only))(=| |$)|^(tsc|eslint|jest|vitest) -v( |$)|^(tox|nox) (-l|-n( |$)|l( |$)|list|c( |$)|config)|^vitest (list|bench)|^go \w+( .*)? -(c|n|list)(=| |$)|^gradlew?( .*)? -m( |$)|^make\b.* -\w*[niqt]( |$)/;
+/** Arguments with which a check can end with 0 though it failed or ran nothing. */
+const LENIENT = / (--(passWithNoTests|pass-with-no-tests|exit-zero|if-present|ignore-errors|issues-exit-code|fail-never)|-fn|-D(skipTests|maven\.test\.\S+))(=| |$)/;
+/** What a command starts with that this reader does not follow. */
+const KEYWORDS = new Set('if then elif else for while until do case select function ! exec exit return trap eval'.split(' '));
+const ASSIGNMENT = /^[A-Za-z_]\w*\+?=/;
+
+/** A piece of a shell line: a blank or a comment; bare text, redirections included; quoted text, single and double; an operator. Nothing else is read. */
+const PIECE = /([ \t\r]+|\\\n|(?<![^\s;&|])#[^\n]*)|(&>|[<>]&|>\||<(?!<)|>|\\[^]|\$(?![({'"])|[^\s;&|<>"'`\\(){}$]+)|'([^']*)'|"((?:[^"\\$`]|\\[^]|\$(?!\())*)"|(&&|\|\||[;&|\n])/y;
+
+/** A shell line cut at its unquoted operators, `next` the one after each command; not `sure` past the first thing PIECE or KEYWORDS leaves out, where reading stops. */
+function commandsIn(line: string): { commands: { words: string[]; next: string }[]; sure: boolean } {
+  const commands: { words: string[]; next: string }[] = [];
+  let [words, word, sure]: [string[], string | null, boolean] = [[], null, true];
+  const end = (next: string | null): void => {
+    if (word !== null) words.push(word);
+    word = null;
+    if (next === null || words.length === 0) return;
+    if (KEYWORDS.has(words[0]!)) sure = false;
+    else commands.push({ words, next });
+    words = [];
+  };
+  for (let at = 0; sure && at < line.length; at = PIECE.lastIndex) {
+    PIECE.lastIndex = at;
+    const piece = PIECE.exec(line);
+    if (piece === null) sure = false;
+    else if (piece[5] !== undefined) end(piece[5]);
+    else if (piece[1] !== undefined) end(null);
+    else word = (word ?? '') + (piece[2] ?? piece[3] ?? piece[4] ?? '');
+  }
+  end('');
+  return { commands, sure };
+}
+
+/** Where `words` end at the front of `args`, options between them passed over; 0 when they do not stand there. */
+function wordsEnd(args: readonly string[], words: string): number {
+  let i = 0;
+  for (const word of words.split(' ')) {
+    while (args[i] !== word && args[i]?.startsWith('-')) i += VALUED.has(args[i]!) ? 2 : 1;
+    if (args[i++] !== word) return 0;
+  }
+  return i;
+}
+
+/** The label of the check a command runs, past what wraps it; null for any other command, and for `make` and the like with more than one target. */
+function checkIn(words: readonly string[]): string | null {
+  for (let args = [...words]; ; ) {
+    while (ASSIGNMENT.test(args[0] ?? '')) args.shift();
+    // The program without its path or a package runner's version, and any Python.
+    args[0] = (args[0] ?? '').replace(/^.*\/|(?<=\w)@.*$/gs, '').replace(/^python[\d.]+$/, 'python');
+    const [text, label] = CHECKS.find(([w]) => wordsEnd(args, w) > 0) ?? [];
+    if (text !== undefined && label !== undefined) {
+      const more = /^(make|mvn|gradle)/.test(text) && /^[^-][^<>=]*$/.test(args[wordsEnd(args, text)] ?? '-');
+      return more || IDLE.test(args.join(' ')) ? null : label;
+    }
+    const wrapped = WRAPPERS.map((w) => wordsEnd(args, w)).find((n) => n > 0);
+    if (wrapped === undefined) return null;
+    args = args.slice(wrapped);
+    while (/^(-|\d+[smhd]?$)/.test(args[0] ?? '')) args.splice(0, VALUED.has(args[0]!) ? 2 : 1);
+  }
+}
+
+/** One entry a label: of several runs in one call, the worst result. */
+export const mergeChecks = (checks: readonly RowCheck[]): RowCheck[] =>
+  [...new Set(checks.map((c) => c.label))].slice(0, LIMITS.checks).map((label) => ({ label, result: CHECK_RESULTS.find((r) => checks.some((c) => c.label === label && c.result === r))! }));
 
 /**
- * What a failed call's issue is keyed by: its tool and the first 80 characters of its normalized error (paths, UUIDs, timestamps,
- * line/column numbers, hex IDs, and long numbers collapsed so recurring failures group together). Null when the error is blank,
- * or a shell's is only the timeout sentence: such a call joins no issue. The reporter sends this key's SHA-256 as the row's
- * `errorHash`, never the key.
+ * What a finished command's exit code says of it: true for 0, false for a failure of its own, and null, not known, with no code or one
+ * that says it never ran or was stopped: 124 and 125 from `timeout`, 126 and 127 from a shell that could not start it, and over 128, or
+ * below 0, for a signal.
  */
-export function errorKey(tool: string, error: string, shell: boolean): string | null {
-  const text = error.trim();
-  if (text === '' || (shell && BARE_TIMEOUT.test(text))) return null;
-  let norm = Array.from(text).slice(0, ERROR_NORM_RAW).join('').replace(/\s+/g, ' ');
-  for (const [re, replacement] of ERROR_NORM) norm = norm.replace(re, replacement);
-  return `${tool}: ${Array.from(norm).slice(0, 80).join('')}`;
+export const exitPassed = (exit: number | null): boolean | null => (exit === null || exit < 0 || exit >= 124 ? null : exit === 0);
+
+/** Whether what comes before a line's last command only sets the shell up and cannot have ended it: no `cd` or `source` joined by `&&`, or under a `set` (`-e`). */
+function harmless(before: readonly { words: string[]; next: string }[]): boolean {
+  const programs = before.map(({ words }) => words.find((w) => !ASSIGNMENT.test(w)) ?? 'export');
+  const strict = programs.includes('set');
+  return programs.every((p, i) => p === 'export' || p === 'set' || (['cd', 'source', '.'].includes(p) && before[i]!.next !== '&&' && !strict));
+}
+
+/**
+ * The known checks a shell line runs and how each ended. `passed` is the whole call's (exitPassed). True is `passed` for each check of
+ * the last `&&` chain; false is `failed` only for the line's last command, with nothing before it that could have failed instead
+ * (harmless). One piped, sent to the background, beside `||`, earlier in the line or in a line not read whole is `unknown`.
+ */
+export function checksOf(command: string, passed: boolean | null): RowCheck[] {
+  const { commands, sure } = commandsIn(command);
+  let chain = commands.length - 1;
+  while (chain > 0 && ['&&', '||', '|'].includes(commands[chain - 1]!.next)) chain--;
+  const certain = sure && passed !== null && !['&', '&&'].includes(commands[commands.length - 1]?.next ?? '') && !commands.slice(Math.max(0, chain)).some((c) => c.next === '||');
+  const alone = harmless(commands.slice(0, -1));
+  return mergeChecks(
+    commands.flatMap(({ words, next }, i) => {
+      const label = checkIn(words);
+      const own = certain && i >= chain && next !== '|' && commands[i - 1]?.next !== '|' && !LENIENT.test(words.join(' '));
+      return label === null ? [] : [{ label, result: own && passed ? 'passed' : own && alone && i === commands.length - 1 ? 'failed' : 'unknown' }];
+    }),
+  );
 }
 
 /** "1 shell, 1 agent": a background wait counted by kind, as the activity feed's wait row reads it. */
@@ -1461,6 +1559,20 @@ export interface EditsReply {
 }
 export const EDITS_PAGE = 10_000;
 
+/** The latest run of one known check in a session: which, how it ended, when (its end, else its call's start), the loop and row that ran it. */
+export interface SessionCheck extends RowCheck {
+  t: number;
+  agentId: string | null;
+  rowId: string;
+  /** The session's `edit` events, any loop's, after its call started; null where they cannot be told from those before (Fleet.checks, FleetDb.editsAfter). */
+  editsSince: number | null;
+}
+
+/** GET /sessions/:id/checks: the latest run of each check the session's record holds, newest first. */
+export interface ChecksReply {
+  checks: SessionCheck[];
+}
+
 /** One kept text. GET /sessions/:id/text, signed in: `row=<id>` gives a row's texts whole; `from=<t0>&until=<t0>` those of the rows started in that span, each cut as TEXT_PREVIEW says, `chars` its full length. */
 export interface KeptText {
   rowId: string;
@@ -1539,8 +1651,16 @@ export interface IssueDetail {
 }
 
 /** What History groups by. */
-export const GROUP_KEYS = ['day', 'week', 'model', 'engine', 'project', 'machine', 'feedback'] as const;
+export const GROUP_KEYS = ['day', 'week', 'model', 'engine', 'project', 'machine', 'feedback', 'agent'] as const;
 export type GroupKey = (typeof GROUP_KEYS)[number];
+
+/**
+ * The groups by agent type that are no one type's, beside MAIN_LOOP's (no harness's name starts with `@`): the main loops of
+ * the sessions with an agent whose own usage is not known, which their cost cannot be told from; and the agents Claude Code's
+ * telemetry names that no report listed.
+ */
+export const MAIN_AND_AGENTS = '@orchestrator+agents';
+export const UNLISTED_AGENTS = '@agents';
 
 /**
  * One group of History's sessions (`key`: a day, a week's Monday, a model's name (modelIdName), a harness and its version, a
@@ -1548,11 +1668,24 @@ export type GroupKey = (typeof GROUP_KEYS)[number];
  * none has). `costPartial`: a cost the typical cost was taken from leaves out usage on models with no price
  * (HistoryRow.costPartial); each true cost is at least its known part, so the true median is at least the one shown.
  * `failedShare` is the group's failed tool calls over its tool calls whose outcome is known, 0..1; null when none is.
+ *
+ * `totalUsd` is what the group cost in all, null when no cost in it is known; `totalPartial`: it leaves out usage with no price or
+ * not reported. By model it is what that model itself cost in every session, so a model only agents used is a group with no
+ * session of its own (`sessions` 0). `share` is `totalUsd` over the cost of every session listed, each counted once, 0..1;
+ * by agent type, over the rows' own sum.
+ *
+ * By agent type a group holds loops, each with its own usage alone: `key` is a harness and a type of its agents, MAIN_LOOP,
+ * MAIN_AND_AGENTS or UNLISTED_AGENTS; `sessions` is how many they ran in, `agents` how many agents they are (0 by any other key),
+ * and the typical figures are one loop's.
  */
 export interface HistoryGroup {
   key: string;
   sessions: number;
-  durationSec: number;
+  agents: number;
+  totalUsd: number | null;
+  totalPartial: boolean;
+  share: number | null;
+  durationSec: number | null;
   costUsd: number | null;
   costPartial: boolean;
   turns: number | null;
@@ -1870,6 +2003,8 @@ export const LIMITS = {
   /** The record: rows a report, characters of one kept text (20,000 plus room for the cut-off marker), and of kept text over a whole report. */
   rows: 100,
   rowText: 20_100,
+  /** The checks one shell call names. */
+  checks: 20,
   rowTextChars: 120_000,
   /** Feedback: a tag, a value, a comment; and the reason an issue is closed with. */
   feedbackComment: 2000,
@@ -2189,6 +2324,13 @@ function hexOrNull(v: unknown, at: string, length: number): string | null {
   return v;
 }
 
+/** A call's checks, at most LIMITS.checks; one whose label or result this server does not know (a newer reporter's) is left out. */
+function rowChecks(v: unknown, at: string): { checks?: RowCheck[] } {
+  const sent = absent(v) ? [] : (list(v, at, Infinity) as (Partial<RowCheck> | null)[]);
+  const known = sent.slice(0, LIMITS.checks).flatMap((c) => (CHECKS.some(([, label]) => label === c?.label) && CHECK_RESULTS.includes(c!.result!) ? [{ label: c!.label!, result: c!.result! }] : []));
+  return known.length > 0 ? { checks: known } : {};
+}
+
 /** One row of the record, with the fields of its kind and no others; a text part that is empty is left out. */
 function rowOf(v: unknown, at: string): TraceRow {
   const [o, f] = fieldsOf(v, at);
@@ -2196,7 +2338,7 @@ function rowOf(v: unknown, at: string): TraceRow {
   const row: TraceRow = { id: f('id', line, LIMITS.id), kind, agentId: f('agentId', lineOrNull, LIMITS.id), t0: f('t0', finite), t1: f('t1', finiteOrNull) };
   if (kind === 'turn') row.end = f('end', pickOrNull, TURN_ENDS);
   else if (kind === 'request') Object.assign(row, { model: f('model', lineOrNull, LIMITS.short), effort: f('effort', lineOrNull, LIMITS.short), tokens: absent(o.tokens) ? null : f('tokens', tokenCounts), stop: f('stop', lineOrNull, LIMITS.short) });
-  else if (kind === 'tool') Object.assign(row, { tool: f('tool', line, LIMITS.short), outcome: f('outcome', pickOrNull, TOOL_OUTCOMES), exit: f('exit', finiteOrNull), callHash: f('callHash', hexOrNull, 8), errorHash: f('errorHash', hexOrNull, 64) });
+  else if (kind === 'tool') Object.assign(row, { tool: f('tool', line, LIMITS.short), outcome: f('outcome', pickOrNull, TOOL_OUTCOMES), exit: f('exit', finiteOrNull), callHash: f('callHash', hexOrNull, 8), errorHash: f('errorHash', hexOrNull, 64), ...f('checks', rowChecks) });
   else row.count = f('count', count);
   if (absent(o.text)) return row;
   const [parts, g] = f('text', fieldsOf);

@@ -1,6 +1,6 @@
 {
   "name": "sitrep-reporter",
-  "version": "0.5.12",
+  "version": "0.5.13",
   "description": "Reports this Claude Code session (model, effort, plan, agents, context, git, failures, and a record of its turns and tool calls) to a SITREP server, and takes answers sent from it.",
   "userConfig": {
     "serverUrl": {
@@ -67,7 +67,7 @@
     "capture": {
       "type": "string",
       "title": "Record of turns and calls",
-      "description": "What this session sends of its record while the server keeps one (its 'Keep a record of turns and calls' setting). off: nothing. trace: a row for each turn, model request and tool call: when it ran, the model, effort and tokens, how it ended, a Bash call's exit code, and two hashes, of a call's input and of its error, by which a repeated call and a recurring error are known without their text; no text is sent. full: the above with the text: each prompt, the model's messages and visible thinking, and each call's input and output (up to 20,000 characters each, secrets redacted), and each agent's whole prompt and answer as 'Send full prompts and answers' sends them. /sitrep mute stops the text for one session from its next turn. The default is trace.",
+      "description": "What this session sends of its record while the server keeps one (its 'Keep a record of turns and calls' setting). off: nothing. trace: a row for each turn, model request and tool call: when it ran, the model, effort and tokens, how it ended, a Bash call's exit code and the known test and check commands it ran (a label from a fixed list, and passed, failed or unknown), and two hashes, of a call's input and of its error, by which a repeated call and a recurring error are known without their text; no text is sent. full: the above with the text: each prompt, the model's messages and visible thinking, and each call's input and output (up to 20,000 characters each, secrets redacted), and each agent's whole prompt and answer as 'Send full prompts and answers' sends them. /sitrep mute stops the text for one session from its next turn. The default is trace.",
       "options": [
         "off",
         "trace",

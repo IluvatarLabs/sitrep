@@ -526,6 +526,9 @@ export function createFleetRouter(fleet: Fleet, { token = null, logger = silentL
     res.json(fleet.edits(req.params.id, since ?? 0));
   });
 
+  // The latest run of each known test or check command, for the page's facts.
+  router.get('/sessions/:id/checks', viewGate, (req, res) => void res.json(fleet.checks(req.params.id)));
+
   // Kept text: one row's whole (`row`), or the first characters of each text of the rows started in [from, until) (TEXT_PREVIEW).
   router.get('/sessions/:id/text', viewGate, keptGate, (req, res) => {
     const [from, until] = [time(req.query.from), time(req.query.until)];

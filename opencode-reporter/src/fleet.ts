@@ -13,9 +13,11 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { FormCreated, FormInfo, ModelRef, PermissionAsked, PermissionRequest, SessionInfo, SessionMessageAssistant, SessionMessageAssistantTool, SessionMessageIdle, SessionMessageInfo, SessionMessageToolStateCompleted, SessionMessageToolStateError, SessionStructuredError, TokenUsageInfo } from '@opencode/client';
 import { isMessageNotFoundError } from '@opencode/client';
+import { errorKey } from '../../server/src/fleet/errorKey.js';
 import {
   callHash,
-  errorKey,
+  checksOf,
+  exitPassed,
   LIMITS,
   longLine,
   openAsk,
@@ -246,9 +248,14 @@ function toolRow(p: SessionMessageAssistantTool, state: SessionMessageToolStateC
   const { outcome, exit, error } = ended(p.name, state);
   const input = p.time.ran === undefined ? undefined : JSON.stringify(state.input);
   const key = error === null ? null : errorKey(p.name, error, p.name === 'shell');
+  // A command moved to the background has no exit code; one OpenCode stopped (`core/src/shell/result.ts` metadata) may end with 0.
+  const { timeout, killed } = state.metadata ?? {};
+  const command = p.name === 'shell' && input !== undefined && outcome !== 'denied' ? state.input.command : null;
+  const checks = typeof command === 'string' ? checksOf(command, timeout || killed ? null : exitPassed(exit)) : [];
   return {
     id: p.id, kind: 'tool', agentId: null, t0: p.time.created, t1: p.time.completed ?? null, tool: clip(p.name, 120), outcome, exit, callHash: input === undefined ? null : callHash(p.name, input),
     errorHash: key === null ? null : createHash('sha256').update(key).digest('hex'),
+    ...(checks.length > 0 ? { checks } : {}),
     ...rawOf(capture, { input, output: textOf(state.content) || (state.status === 'error' ? state.error.message : undefined) }),
   };
 }

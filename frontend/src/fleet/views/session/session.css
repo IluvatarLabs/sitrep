@@ -190,17 +190,17 @@ td.sv-n { font-variant-numeric: tabular-nums; }
    hover); Agents and Limits wrap between their items instead. */
 .sv-facts {
   display: grid;
-  grid-template-columns: minmax(0, 1.4fr) repeat(4, minmax(0, 1fr)) minmax(0, 1.4fr);
+  grid-template-columns: minmax(0, 1.4fr) repeat(4, minmax(0, 1fr)) minmax(0, 1.4fr) minmax(0, 1fr);
   gap: 1px;
   margin-top: var(--s3);
   border: 1px solid var(--rule);
   background: var(--rule);
 }
-.sv-fact { display: flex; flex-direction: column; min-width: 0; padding: var(--s1) var(--s3); background: var(--sheet); }
+.sv-fact { display: flex; flex-direction: column; min-width: 0; padding: var(--s1) var(--s2); background: var(--sheet); }
 .sv-fk { min-width: 0; overflow: hidden; color: var(--muted); font-size: var(--t-xs); line-height: var(--lh-xs); text-overflow: ellipsis; white-space: nowrap; }
 .sv-fv { display: flex; align-items: center; gap: var(--s2); min-width: 0; overflow: hidden; font-size: var(--t-sm); font-weight: 600; line-height: var(--lh-sm); white-space: nowrap; }
 .sv-fv > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.sv-fv > :is(svg, .blow, button) { flex: none; }
+.sv-fv > :is(svg, .blow, button, .sv-mono:first-child) { flex: none; }
 .sv-fnum .sv-fv { font-family: var(--font-mono); font-size: var(--t-xs); }
 .sv-fsoft { color: var(--muted); font-weight: 400; }
 .sv-fwrap .sv-fv { flex-wrap: wrap; gap: 0 var(--s3); overflow: visible; }
@@ -212,10 +212,12 @@ td.sv-n { font-variant-numeric: tabular-nums; }
 .sv-fbadge:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .sv-fv > .sv-fcompacts { display: inline-flex; flex: none; align-items: center; gap: 2px; overflow: visible; font-size: var(--t-xs); }
 .sv-fcompacts svg.i { width: 11px; height: 11px; }
-/* Limits: each window's share, then its reset in the soft tone. */
-.sv-flimits { grid-column: span 2; }
+.sv-fwide { grid-column: span 2; }
+/* Checks: the newest check's result, the edits since and how many others ran; wrapping, never cut. */
+.sv-fchecks { display: flex; flex-wrap: wrap; gap: 0 var(--s1); min-width: 0; white-space: normal; }
+/* Limits: each window's share, then when it runs out at its pace so far, then its reset in the soft tone; wrapping, never cut. */
 .sv-flims { display: flex; flex-wrap: wrap; gap: 0 var(--s3); min-width: 0; }
-.sv-limw { display: inline-flex; gap: var(--s1); min-width: 0; max-width: 100%; white-space: nowrap; }
+.sv-limw { display: inline-flex; flex-wrap: wrap; gap: 0 var(--s1); min-width: 0; max-width: 100%; white-space: nowrap; }
 .sv-lim { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sv-lim.hot { color: var(--warn-text); font-weight: 600; }
 .sv-lim.crit { color: var(--fail); font-weight: 600; }
@@ -225,7 +227,7 @@ td.sv-n { font-variant-numeric: tabular-nums; }
 /* A trend: the reading (an "Ns ago" under the pointer gives way first), then its chart filling the rest of the cell, in the
    sparkline's look (components/chips.css .sp); auto-compacts are dashed rules, the pointer's second a solid one. */
 .sv-fv > .sv-trend-v { flex: 0 1 auto; }
-.sv-fv > svg.sv-trend { flex: 1 0 48px; width: 48px; height: var(--lh-sm); }
+.sv-fv > svg.sv-trend { flex: 1 0 32px; width: 32px; height: var(--lh-sm); }
 .sv-trend-mark { stroke: var(--ink); stroke-width: 1; stroke-dasharray: 2 2; vector-effect: non-scaling-stroke; }
 .sv-trend-cross { stroke: var(--ink); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .sv-facts + .bx { margin: var(--s2) 0 0; }

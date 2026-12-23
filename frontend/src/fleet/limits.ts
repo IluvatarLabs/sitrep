@@ -75,13 +75,49 @@ export function staleWords(l: RateLimit, now: number): string | null {
   return at !== null && now - at > STALE_MS ? `as of ${whenWords(at, now)}` : null;
 }
 
+const TEN_MIN_MS = 600_000;
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+
+/** A window's length: five_hour, seven_day (and its kinds for one model, "seven_day_opus"), 90m; null for a kind that does not say. */
+function windowMs(kind: string): number | null {
+  if (kind === "five_hour") return 5 * HOUR_MS;
+  if (/^seven_day(_|$)/.test(kind)) return 7 * DAY_MS;
+  const minutes = /^(\d+)m$/.exec(kind);
+  return minutes ? Number(minutes[1]) * 60_000 : null;
+}
+
 /**
- * A window said whole, for a title: "7-day 95% used (5% left in Codex), very high, resets Nov 8 03:18", and ", as of Nov 3
- * 10:12" when the reading is stale. Codex's figure is its own: 100 less the share used, clamped, whole (card.rs:505).
+ * When a window runs out at its average pace so far, as ccusage projects a block (its share used, over the time that took,
+ * carried on), up to the next ten minutes; null when it lasts to its reset, is used up, is stale, or its length, reset or
+ * reading's time is unknown. Null too below 10 % used and in its first hour (a tenth of a window shorter than ten): too little
+ * to tell a pace from. Work in bursts gets there sooner, so it is said as a rough time, never a promise.
+ */
+function runsOutAt(l: RateLimit, now: number): number | null {
+  const [length, at, resets] = [windowMs(l.kind), measuredMs(l), l.resetsAt ? Date.parse(l.resetsAt) : Number.NaN];
+  if (length === null || at === null || !Number.isFinite(resets) || resets <= now || staleWords(l, now) !== null) return null;
+  const elapsed = at - (resets - length);
+  if (l.percentUsed < 10 || Math.round(l.percentUsed) >= 100 || elapsed < Math.min(HOUR_MS, length / 10)) return null;
+  const out = Math.ceil(Math.max(now, at + (elapsed * (100 - l.percentUsed)) / l.percentUsed) / TEN_MIN_MS) * TEN_MIN_MS;
+  return out < resets ? out : null;
+}
+
+/** "runs out ~14:30" ("~Dec 24 14:30" when that is tomorrow), "runs out ~Dec 26" from a day on; null when runsOutAt is. */
+export function paceWords(l: RateLimit, now: number): string | null {
+  const out = runsOutAt(l, now);
+  if (out === null) return null;
+  return `runs out ~${out - now < DAY_MS ? whenWords(out, now) : new Date(out).toLocaleDateString("en-US", { month: "short", day: "numeric" })}`;
+}
+
+/**
+ * A window said whole, for a title: "7-day 95% used (5% left in Codex), very high, runs out ~14:30 at its average pace so far
+ * (est.), resets Nov 8 03:18", and ", as of Nov 3 10:12" when the reading is stale. Codex's figure is its own: 100 less the
+ * share used, clamped, whole (card.rs:505).
  */
 export function limitWords(l: RateLimit, provider: ProviderName, now: number): string {
   const used = Math.round(l.percentUsed);
   const left = provider === "codex" ? ` (${Math.round(Math.min(100, Math.max(0, 100 - l.percentUsed)))}% left in ${PROVIDER.codex.name})` : "";
   const word = levelWord(limitLevel(l.percentUsed));
-  return [`${limitLabel(l.kind)} ${used}% used${left}`, word, resetWords(l, now) ?? "reset not reported", staleWords(l, now)].filter(Boolean).join(", ");
+  const pace = paceWords(l, now);
+  return [`${limitLabel(l.kind)} ${used}% used${left}`, word, pace && `${pace} at its average pace so far (est.)`, resetWords(l, now) ?? "reset not reported", staleWords(l, now)].filter(Boolean).join(", ");
 }
