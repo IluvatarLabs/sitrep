@@ -8,7 +8,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { pipeline } from 'node:stream';
 import zlib from 'node:zlib';
-import { callHash, checksOf, LIMITS, RESPOND_LIMITS, type RowCheck, type ServiceTier } from '../../server/src/fleet/protocol.js';
+import { callHash, checksOf, exitPassed, LIMITS, RESPOND_LIMITS, type RowCheck, type ServiceTier } from '../../server/src/fleet/protocol.js';
 import { capture } from './config.js';
 import { activityText, clip, clipFreeText, excerpt, promptName, rawText, redact, shortName, summarizeCall } from './report.js';
 import type { Line } from './spool.js';
@@ -506,7 +506,7 @@ function itemOf(item: Obj | null): RolloutRecord | null {
       const output = capture === 'full' || (capture === 'trace' && failed) ? rawText(str(item.aggregated_output) ?? '') || null : null;
       const command = commandLine(item.command);
       const input = fullText(command);
-      const passed = status === 'completed' && exitCode === 0 ? true : exitCode !== null && exitCode > 0 ? false : null;
+      const passed = exitCode === 0 && status !== 'completed' ? null : exitPassed(exitCode);
       const checks = capture === 'off' || status === 'declined' ? [] : checksOf(commandLine(item.command, true), passed);
       return { kind: 'command', id: str(item.id) ?? '', summary: summarizeCall('Shell', { command }), status, exitCode, failed, output, ...(input ? { input } : {}), checks };
     }

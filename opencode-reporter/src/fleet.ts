@@ -17,6 +17,7 @@ import {
   callHash,
   checksOf,
   errorKey,
+  exitPassed,
   LIMITS,
   longLine,
   openAsk,
@@ -250,7 +251,7 @@ function toolRow(p: SessionMessageAssistantTool, state: SessionMessageToolStateC
   // A command moved to the background has no exit code; one OpenCode stopped (`core/src/shell/result.ts` metadata) may end with 0.
   const { timeout, killed } = state.metadata ?? {};
   const command = p.name === 'shell' && input !== undefined && outcome !== 'denied' ? state.input.command : null;
-  const checks = typeof command === 'string' ? checksOf(command, exit === null || timeout || killed ? null : exit === 0) : [];
+  const checks = typeof command === 'string' ? checksOf(command, timeout || killed ? null : exitPassed(exit)) : [];
   return {
     id: p.id, kind: 'tool', agentId: null, t0: p.time.created, t1: p.time.completed ?? null, tool: clip(p.name, 120), outcome, exit, callHash: input === undefined ? null : callHash(p.name, input),
     errorHash: key === null ? null : createHash('sha256').update(key).digest('hex'),

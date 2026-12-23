@@ -75,6 +75,7 @@ export function staleWords(l: RateLimit, now: number): string | null {
   return at !== null && now - at > STALE_MS ? `as of ${whenWords(at, now)}` : null;
 }
 
+const TEN_MIN_MS = 600_000;
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
 
@@ -88,25 +89,24 @@ function windowMs(kind: string): number | null {
 
 /**
  * When a window runs out at its average pace so far, as ccusage projects a block (its share used, over the time that took,
- * carried on); null when it lasts to its reset, is used up, is stale, or its length, reset or reading's time is unknown. Null
- * too below 10 % used and in its first hour (a tenth of a window shorter than ten): too little to tell a pace from. Work in
- * bursts gets there sooner, so it is said as a rough time, never a promise.
+ * carried on), up to the next ten minutes; null when it lasts to its reset, is used up, is stale, or its length, reset or
+ * reading's time is unknown. Null too below 10 % used and in its first hour (a tenth of a window shorter than ten): too little
+ * to tell a pace from. Work in bursts gets there sooner, so it is said as a rough time, never a promise.
  */
 function runsOutAt(l: RateLimit, now: number): number | null {
   const [length, at, resets] = [windowMs(l.kind), measuredMs(l), l.resetsAt ? Date.parse(l.resetsAt) : Number.NaN];
   if (length === null || at === null || !Number.isFinite(resets) || resets <= now || staleWords(l, now) !== null) return null;
   const elapsed = at - (resets - length);
   if (l.percentUsed < 10 || Math.round(l.percentUsed) >= 100 || elapsed < Math.min(HOUR_MS, length / 10)) return null;
-  const out = Math.max(now, at + (elapsed * (100 - l.percentUsed)) / l.percentUsed);
+  const out = Math.ceil(Math.max(now, at + (elapsed * (100 - l.percentUsed)) / l.percentUsed) / TEN_MIN_MS) * TEN_MIN_MS;
   return out < resets ? out : null;
 }
 
-/** "runs out ~14:30" within a day (to the half hour), else "runs out ~Dec 26"; null when runsOutAt is. */
+/** "runs out ~14:30" ("~Dec 24 14:30" when that is tomorrow), "runs out ~Dec 26" from a day on; null when runsOutAt is. */
 export function paceWords(l: RateLimit, now: number): string | null {
   const out = runsOutAt(l, now);
   if (out === null) return null;
-  const half = Math.round(out / (HOUR_MS / 2)) * (HOUR_MS / 2);
-  return `runs out ~${out - now < DAY_MS ? clockOf(half) : new Date(out).toLocaleDateString("en-US", { month: "short", day: "numeric" })}`;
+  return `runs out ~${out - now < DAY_MS ? whenWords(out, now) : new Date(out).toLocaleDateString("en-US", { month: "short", day: "numeric" })}`;
 }
 
 /**

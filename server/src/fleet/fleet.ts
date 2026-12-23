@@ -555,7 +555,6 @@ export class Fleet {
     const { rows } = this.left(from, to, machines, filter, signedIn);
     const feedback = this.feedbackBySession(rows);
     const facts = rows.map((row) => this.groupFacts(row, feedback.get(row.id) ?? []));
-    const allUsd = facts.reduce((n, f) => n + (f.costUsd ?? 0), 0);
     let entries: GroupEntry[];
     if (by === 'agent') {
       const agents = new Map<string, AgentUsageRow[]>(rows.map((row) => [row.id, []]));
@@ -563,6 +562,8 @@ export class Fleet {
       entries = rows.flatMap((row, i) => loopEntries(this.pricing, row, facts[i]!, agents.get(row.id)!));
     } else entries = facts.flatMap((f) => sessionEntries(f, by));
     const costs = by === 'model' ? rows.flatMap((row) => modelCosts(this.pricing, row)) : entries;
+    // Agents' own usage can come to more than their session's (some from before December 2026), so loops are shares of their own sum.
+    const allUsd = (by === 'agent' ? entries : facts).reduce((n, { costUsd }) => n + (costUsd ?? 0), 0);
     return { groups: groupHistory(entries, costs, allUsd, by), total: rows.length };
   }
 

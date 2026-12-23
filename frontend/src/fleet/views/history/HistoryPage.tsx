@@ -326,7 +326,7 @@ const SESSIONS_BY: Partial<Record<GroupKey, string>> = { model: "Sessions with i
 const TOTAL = "Its ended sessions' est. costs added up, each whole on the day the session ended";
 const TOTAL_BY: Partial<Record<GroupKey, string>> = { model: "What the model itself cost in all the ended sessions, their agents' use of it included", agent: "What they used themselves in the ended sessions; an agent's own agents count under their types" };
 const SHARE = "Of the total est. cost of all the ended sessions, each counted once";
-const SHARE_BY: Partial<Record<GroupKey, string>> = { feedback: `${SHARE}. A session counts under each of its tags, so the shares can add up to more than 100%` };
+const SHARE_BY: Partial<Record<GroupKey, string>> = { feedback: `${SHARE}. A session counts under each of its tags, so the shares can add up to more than 100%`, agent: "Of the rows' total est. cost" };
 const LEFT_OUT = "Leaves out usage that has no price or was not reported";
 const NO_TOTAL = "Its usage has no price or was not reported";
 

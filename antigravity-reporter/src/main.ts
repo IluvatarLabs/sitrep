@@ -13,6 +13,7 @@ import {
   callHash,
   checksOf,
   errorKey,
+  exitPassed,
   LIMITS,
   longLine,
   MAIN_LOOP,
@@ -527,9 +528,9 @@ function toolRow(s: Session, l: Loop, d: ToolDetail, status: number, idx: number
     status === DONE ? (unknownExit ? null : d.exit ? 'failed' : 'ok') : status === ERROR ? (denied ? 'denied' : 'failed') : status === CANCELLED ? 'interrupted' : null;
   const error = outcome !== 'failed' ? '' : shell ? commandOutput(d.error ?? d.output ?? '') : (d.error ?? d.output ?? '');
   const key = errorKey(d.tool, error, shell);
-  // No exit code: a command cancelled, still running in the background, or whose result does not say.
+  // Not known: a command cancelled (its exit code is mostly -1), still running in the background, or whose result does not say.
   const line = shell && !denied ? safe(() => JSON.parse(d.input) as Record<string, unknown>)?.CommandLine : null;
-  const checks = typeof line === 'string' ? checksOf(line, d.exit === null ? null : d.exit === 0) : [];
+  const checks = typeof line === 'string' ? checksOf(line, status === CANCELLED ? null : exitPassed(d.exit)) : [];
   return {
     id: `${l.id}:${d.callId}`,
     kind: 'tool',

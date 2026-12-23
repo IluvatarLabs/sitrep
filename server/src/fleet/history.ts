@@ -137,11 +137,15 @@ export function modelCosts(pricing: Pricing | undefined, row: SessionRow): Group
  * A session's loops, each with its own usage alone: its agents, whose reporters send each one's without the agents it started, and
  * its main loop, which used what they leave of the session's. Where an agent's usage is not known, what is left may hold it, so
  * it is the main loop's and agents' together (MAIN_AND_AGENTS). Claude Code names the agent that made a request (from 2.1.310,
- * and never a teammate in its own process), so in a session where it named one, any other agent without a request made none.
+ * and never a teammate in its own process), so in a session where it named one, any other agent without a request made none;
+ * but one that called a tool did make one, so its usage was missed, and is not known.
  */
 export function loopEntries(pricing: Pricing | undefined, row: SessionRow, r: GroupFacts, agents: readonly AgentUsageRow[]): GroupEntry[] {
   const named = row.provider === TELEMETRY_PROVIDER && agents.some((a) => a.usage_json !== null);
-  const used = agents.map((a) => fromJson<ModelUsage[]>(a.usage_json) ?? (named && a.kind !== 'teammate' ? [] : null));
+  const used = agents.map((a) => {
+    const usage = fromJson<ModelUsage[]>(a.usage_json) ?? (named && a.kind !== 'teammate' ? [] : null);
+    return usage?.length === 0 && a.tool_calls ? null : usage;
+  });
   const whole = fromJson<ModelUsage[]>(row.usage_json);
   const entry = (key: string, usage: ModelUsage[] | null, own: Pick<GroupEntry, 'isAgent' | 'durationSec' | 'turns' | 'toolCalls'>): GroupEntry => {
     const { usd: costUsd, partial: costPartial } = usageCost(pricing, usage);
@@ -167,8 +171,8 @@ export function loopEntries(pricing: Pricing | undefined, row: SessionRow, r: Gr
 }
 
 /**
- * History's groups: `entries` by key, each group's total the `costs` under its key, and its share of `allUsd`, the cost of every
- * session listed. Days and weeks newest first, any other key by its total, largest first.
+ * History's groups: `entries` by key, each group's total the `costs` under its key, and its share of `allUsd`, what everything
+ * listed cost. Days and weeks newest first, any other key by its total, largest first.
  */
 export function groupHistory(entries: readonly GroupEntry[], costs: readonly GroupCost[], allUsd: number, by: GroupKey): HistoryGroup[] {
   const groups = new Map<string, { of: GroupEntry[]; costs: GroupCost[] }>();

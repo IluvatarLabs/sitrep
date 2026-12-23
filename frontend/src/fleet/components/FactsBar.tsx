@@ -138,13 +138,13 @@ function useChecks(sessionId: string, seq: number | null): Load<SessionCheck[]> 
 const SENDS_CHECKS = new Set(["claude", "codex", "opencode", "pi", "antigravity"]);
 /** The first reporter version that sends them. */
 const CHECKS_FROM = "0.5.13";
-const CHECKS_NOTE = "Results come from exit codes; a piped or backgrounded command's is not known. Edits made by shell commands are not seen.";
+const CHECKS_NOTE = "Results come from the command line's exit code: unknown where it may be another command's, as in a pipe or after a failed cd, or where the run was stopped. Edits made by shell commands are not seen.";
 
 const editsText = (n: number): string => (n === 0 ? "no edits since" : `${plural(n, "edit")} since`);
 
 /** Why there is no check to show. */
 function noChecks(s: SessionView, got: Load<SessionCheck[]>): string {
-  if (!SENDS_CHECKS.has(s.provider)) return `${providerInfo(s.provider).name} does not say how its calls end`;
+  if (!SENDS_CHECKS.has(s.provider)) return `Checks are not reported for ${providerInfo(s.provider).name}`;
   if (s.record === null) return "No record of this session's calls is kept";
   if (got.state === "loading") return "Not read yet";
   if (got.state === "error") return `Could not read the checks: ${got.message}`;
@@ -169,7 +169,7 @@ function ChecksValue({ s }: { s: SessionView }) {
   return (
     <Tip text={[...checks.map(line), CHECKS_NOTE].join("\n")} className="sv-fchecks">
       <Dots items={[<Check c={shown} />, shown.result === "passed" && shown.editsSince !== null ? <span className="sv-fsoft">{editsText(shown.editsSince)}</span> : null]} />
-      {checks.length > 1 ? <span className="sv-fsoft">{`+${checks.length - 1}`}</span> : null}
+      {checks.length > 1 ? <span className="sv-fsoft">{`+${plural(checks.length - 1, "check")}`}</span> : null}
     </Tip>
   );
 }

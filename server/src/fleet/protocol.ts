@@ -573,12 +573,13 @@ const ERROR_NORM: readonly (readonly [RegExp, string])[] = [
   [/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '<uuid>'],
   [/(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.]\d)/g, '<ip>'],
   [/\b[A-Za-z]:\\(?:[^\s\\'"`<>|:]+\\)*[^\s\\'"`<>|:]+(?::\d+(?::\d+)?)?/g, '<path>'],
-  [/(?<![A-Za-z0-9_:/])(?:(?:file:\/\/)?\/[\w.@+-]+|~)(?:\/[\w.@+-]+)+(?::\d+(?::\d+)?)?/g, '<path>'],
-  [/(?<![\w:/'"`])\.\.?(?:\/[\w.@+-]+)+(?::\d+(?::\d+)?)?/g, '<path>'],
+  [/(?<![\w.@:/])(?:(?:file:\/\/)?\/[\w.@+-]+|~)(?:\/[\w.@+-]+)+(?::\d+(?::\d+)?)?/g, '<path>'],
+  [/(?<![\w.:/'"`])\.\.?(?:\/[\w.@+-]+)+(?::\d+(?::\d+)?)?/g, '<path>'],
   [/(?<![\w.@:/'"`-])[\w.@-]+(?:\/[\w.@-]+)+\.[A-Za-z][A-Za-z0-9]{0,7}(?::\d+(?::\d+)?)?(?![\w+])/g, '<path>'],
   [/\bline\s+\d+(?:,\s*col(?:umn)?\s+\d+)?\b/gi, 'line <n>'],
   [/\(\d+,\s?\d+\)/g, '(<n>,<n>)'],
   [/:\d+:\d+\b/g, ':<n>:<n>'],
+  [/(?<=\(eval\)|\.(?:py|[cm]?[jt]sx?|go|rs|rb|java|kt|cc?|cpp|h|sh|php|swift)):\d+(?=:)/g, ':<n>'],
   [/(?<=^|\s)\d+:\d+(?=\s)/g, '<n>:<n>'],
   [/:(?:3[2-9]|[4-6]\d)\d{3}\b/g, ':<port>'],
   [/\bpid[:=\s]+\d+\b/gi, 'pid <n>'],
@@ -591,14 +592,17 @@ const ERROR_NORM: readonly (readonly [RegExp, string])[] = [
 const TRACEBACK = 'Traceback (most recent call last):';
 
 /**
- * The line that names the fault where a failed command's output states it below other text, else the output itself: a Python
- * traceback's exception (its first line back at the margin after the last traceback's frames; one with no message has the source
- * line that raised it added), or pytest's first `FAILED` or `ERROR` summary line. Both begin alike whatever went wrong.
+ * The line that names the fault where a failed command's output states it below other text, else the output itself. These begin
+ * alike whatever went wrong:
+ * - a Python traceback: its exception, the first line back at the margin after the last traceback's frames (in an exception group
+ *   the margin is `|`); one with no message has the source line that raised it added.
+ * - pytest: its first `FAILED` or `ERROR` summary line, from the test's file on; one that names a file alone says why in an `E` line.
+ * - Node: the error under the place it was thrown, which Node prints first, alone on its line.
  */
 function faultOf(text: string): string {
   const at = text.lastIndexOf(TRACEBACK);
   if (at >= 0) {
-    const lines = text.slice(at + TRACEBACK.length).split('\n').slice(1);
+    const lines = text.slice(at + TRACEBACK.length).split('\n').slice(1).map((l) => l.replace(/^ +\| /, ''));
     const end = lines.findIndex((l) => /^\S/.test(l));
     if (end >= 0) {
       const raised = lines[end]!.trim();
@@ -606,7 +610,10 @@ function faultOf(text: string): string {
       return source === undefined ? raised : `${raised}: ${source.trim()}`;
     }
   }
-  return /^(?:FAILED|ERROR) \S+\.py\b.*$/m.exec(text)?.[0] ?? text;
+  const summary = /^(FAILED|ERROR) (?:[^\s:]*\/)?([^\s/:]+\.py\b.*)$/m.exec(text);
+  if (summary) return (/\.py$/.test(summary[2]!) && /^E {2,}(\S.*)$/m.exec(text)?.[1]) || `${summary[1]!} ${summary[2]!}`;
+  const thrown = text.search(/^(?:node:|file:\/\/|\/|[A-Za-z]:\\)\S*:\d+$/m);
+  return (thrown >= 0 && /^(?:Uncaught )?[\w.$]*(?:Error|Exception)\b.*$/m.exec(text.slice(thrown))?.[0]) || text;
 }
 
 /**
@@ -651,13 +658,13 @@ const CHECKS: readonly (readonly [words: string, label: string])[] = [
 const WRAPPERS = ['env', 'time', 'nice', 'timeout', 'npx', 'bunx', 'uvx', 'uv run', 'poetry run', 'pipenv run', 'bundle exec', 'pnpm exec', 'yarn exec', 'python -m'];
 /** The options that take the next word as their value; any other option is taken to stand alone. */
 const VALUED = new Set('-C --dir --cwd --prefix --project --directory -w --workspace -F --filter -p --package --with --extra --group --python --manifest-path -f --file'.split(' '));
-/** Arguments with which a check only says what it is or would do, so none ran. */
-const IDLE = /(^| )(-h|-V|--(help|version|co|collect-only|list|list-?tests|listTests|show-?config|showConfig|print-config|init|clean|no-run|dry-run))(=| |$)|^(tsc|eslint|jest|vitest) -v( |$)|^(tox|nox) -l|^vitest (list|bench)|^go test .*-c( |$)|^make\b.* -\w*[niqt]( |$)/;
+/** Arguments with which a check only says what it is or would do, or sets itself up, so none ran. */
+const IDLE =
+  /(^| )(-h|-V|--(help|version|co|collect-only|list[-\w]*|show-?(config|files|settings)|print-config|init|clean|clear-?[cC]ache|no-run|dry(-run)?|just-print|recon|question|touch|fixtures|markers|setup-(only|plan)|no-?test|install-only))(=| |$)|^(tsc|eslint|jest|vitest) -v( |$)|^(tox|nox) (-l|-n( |$)|l( |$)|list|c( |$)|config)|^vitest (list|bench)|^go \w+( .*)? -(c|n|list)(=| |$)|^gradlew?( .*)? -m( |$)|^make\b.* -\w*[niqt]( |$)/;
 /** Arguments with which a check can end with 0 though it failed or ran nothing. */
-const LENIENT = / (--(passWithNoTests|pass-with-no-tests|exit-zero|if-present)|-D(skipTests|maven\.test\.\S+))(=| |$)/;
+const LENIENT = / (--(passWithNoTests|pass-with-no-tests|exit-zero|if-present|ignore-errors|issues-exit-code|fail-never)|-fn|-D(skipTests|maven\.test\.\S+))(=| |$)/;
 /** What a command starts with that this reader does not follow. */
 const KEYWORDS = new Set('if then elif else for while until do case select function ! exec exit return trap eval'.split(' '));
-const SETUP = new Set(['cd', 'export', 'source', '.', 'set']);
 const ASSIGNMENT = /^[A-Za-z_]\w*\+?=/;
 
 /** A piece of a shell line: a blank or a comment; bare text, redirections included; quoted text, single and double; an operator. Nothing else is read. */
@@ -720,21 +727,34 @@ export const mergeChecks = (checks: readonly RowCheck[]): RowCheck[] =>
   [...new Set(checks.map((c) => c.label))].slice(0, LIMITS.checks).map((label) => ({ label, result: CHECK_RESULTS.find((r) => checks.some((c) => c.label === label && c.result === r))! }));
 
 /**
- * The known checks a shell line runs and how each ended. `passed` is the whole call's exit: true for 0, false for any other, null when
- * not known. 0 is `passed` for each check of the last `&&` chain; any other is `failed` only for a check alone on its line but for
- * what sets the shell up (SETUP). One piped, sent to the background, beside `||`, earlier in the line or in a line not read whole is `unknown`.
+ * What a finished command's exit code says of it: true for 0, false for a failure of its own, and null, not known, with no code or one
+ * that says it never ran or was stopped: 124 and 125 from `timeout`, 126 and 127 from a shell that could not start it, and over 128, or
+ * below 0, for a signal.
+ */
+export const exitPassed = (exit: number | null): boolean | null => (exit === null || exit < 0 || exit >= 124 ? null : exit === 0);
+
+/** Whether a command before a check cannot have ended the line in its place: a variable set, or a `cd` or `source` the line goes on after. */
+function harmless({ words, next }: { words: readonly string[]; next: string }): boolean {
+  const program = words.find((w) => !ASSIGNMENT.test(w)) ?? 'export';
+  return program === 'export' || (next !== '&&' && ['cd', 'source', '.'].includes(program));
+}
+
+/**
+ * The known checks a shell line runs and how each ended. `passed` is the whole call's (exitPassed). True is `passed` for each check of
+ * the last `&&` chain; false is `failed` only for the line's last command, with nothing before it that could have failed instead
+ * (harmless). One piped, sent to the background, beside `||`, earlier in the line or in a line not read whole is `unknown`.
  */
 export function checksOf(command: string, passed: boolean | null): RowCheck[] {
   const { commands, sure } = commandsIn(command);
   let chain = commands.length - 1;
   while (chain > 0 && ['&&', '||', '|'].includes(commands[chain - 1]!.next)) chain--;
-  const certain = sure && passed !== null && commands[commands.length - 1]?.next !== '&' && !commands.slice(Math.max(0, chain)).some((c) => c.next === '||');
-  const alone = commands.filter(({ words }) => !SETUP.has(words.find((w) => !ASSIGNMENT.test(w)) ?? 'set')).length === 1;
+  const certain = sure && passed !== null && !['&', '&&'].includes(commands[commands.length - 1]?.next ?? '') && !commands.slice(Math.max(0, chain)).some((c) => c.next === '||');
+  const alone = commands.slice(0, -1).every(harmless);
   return mergeChecks(
     commands.flatMap(({ words, next }, i) => {
       const label = checkIn(words);
       const own = certain && i >= chain && next !== '|' && commands[i - 1]?.next !== '|' && !LENIENT.test(words.join(' '));
-      return label === null ? [] : [{ label, result: own && passed ? 'passed' : own && alone ? 'failed' : 'unknown' }];
+      return label === null ? [] : [{ label, result: own && passed ? 'passed' : own && alone && i === commands.length - 1 ? 'failed' : 'unknown' }];
     }),
   );
 }
@@ -1724,7 +1744,8 @@ export const UNLISTED_AGENTS = '@agents';
  *
  * `totalUsd` is what the group cost in all, null when no cost in it is known; `totalPartial`: it leaves out usage with no price or
  * not reported. By model it is what that model itself cost in every session, so a model only agents used is a group with no
- * session of its own (`sessions` 0). `share` is `totalUsd` over the cost of every session listed, each counted once, 0..1.
+ * session of its own (`sessions` 0). `share` is `totalUsd` over the cost of every session listed, each counted once, 0..1;
+ * by agent type, over the rows' own sum.
  *
  * By agent type a group holds loops, each with its own usage alone: `key` is a harness and a type of its agents, MAIN_LOOP,
  * MAIN_AND_AGENTS or UNLISTED_AGENTS; `sessions` is how many they ran in, `agents` how many agents they are (0 by any other key),

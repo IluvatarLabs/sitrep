@@ -175,9 +175,10 @@ plan as a checklist, and its agents, shown by the switch above them:
 - **Agents**: the tree of agents, with their files.
 - **Turns**: the session's record, newest turn first.
 
-**Checks** says how the latest known test or check command ended, by its exit code, and how many file edits came after it:
-"npm test passed · 5 edits since". One whose exit code is not known, as when it was piped, reads "result unknown"; hover for
-every check. A Turns line names the checks its command ran.
+**Checks** says how the newest known test or check command ended, by its exit code, and how many file edits came after it:
+"npm test passed · 5 edits since". One whose last run failed comes first. One whose own exit code is not known, as when it was
+piped, or joined by `&&` to a command that may have failed instead, reads "result unknown"; hover for every check. A Turns
+line names the checks its command ran.
 
 At the foot is the message box. An open question, permission or plan shows first, with its answer.
 

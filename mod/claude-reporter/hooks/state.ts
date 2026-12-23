@@ -9,7 +9,7 @@ import { clip, clipCall, clipFreeText, clipShown, evidenceLines, excerpt, failin
 import { lastSegment, resolvePath } from './git.ts';
 import { shortName, windowOf } from './models.ts';
 import { emptyPlan, setTitle, taskCreate, taskUpdate, todoWrite, withOwners, type PlanState } from './plan.ts';
-import { backgroundSummary, callHash, checksOf, EFFORTS, errorKey, LIMITS, MAIN_LOOP, type ActivityEntry, type ActivityEvent, type AgentReport, type AgentStatus, type BackgroundKind, type BackgroundTask, type BackgroundWait, type ContextFill, type Effort, type FilesReport, type GitInfo, type RateLimit, type RowCheck, type RowText, type ToolOutcome, type TraceRow } from './protocol.ts';
+import { backgroundSummary, callHash, checksOf, EFFORTS, errorKey, exitPassed, LIMITS, MAIN_LOOP, type ActivityEntry, type ActivityEvent, type AgentReport, type AgentStatus, type BackgroundKind, type BackgroundTask, type BackgroundWait, type ContextFill, type Effort, type FilesReport, type GitInfo, type RateLimit, type RowCheck, type RowText, type ToolOutcome, type TraceRow } from './protocol.ts';
 import { toolDenied } from './respond.ts';
 
 /** Two blowout signals on one loop this close together (a window-exceeded stop and the compaction it sets off) count once. */
@@ -977,7 +977,7 @@ function checksRun(args: string, result: unknown, outcome: ToolOutcome, exit: nu
   if (typeof input?.command !== 'string' || outcome === 'denied') return [];
   const record = result !== null && typeof result === 'object' ? (result as Record<string, unknown>) : null;
   const zero = outcome === 'ok' && input.run_in_background !== true && record !== null && !record.backgroundTaskId && !record.returnCodeInterpretation;
-  return checksOf(input.command, zero ? true : outcome === 'failed' && exit ? false : null);
+  return checksOf(input.command, zero || (outcome === 'failed' && exit ? exitPassed(exit) : null));
 }
 
 /**
