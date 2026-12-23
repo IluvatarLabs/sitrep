@@ -595,29 +595,29 @@ const TRACEBACK = 'Traceback (most recent call last):';
  * What a failed command's output says of its fault, where it says it below text that begins alike whatever went wrong; null for any
  * other output. One with no message has the source line that raised it added.
  * - Python: the exception of its last traceback, the first line back at the margin after the frames (in an exception group, whose
- *   lines begin with `|`, after that).
+ *   lines begin with `|`, after that). Its first line only: what the command printed next often follows with nothing between.
  * - pytest: its first `FAILED` or `ERROR` summary line, the file's path in dots, which keeps it from being masked; for a file that did
  *   not load, which that line only names, the error (`E`) above it.
- * - Node: the error between the place it was thrown, alone on its line, and the frames; a module it did not find by its file's name,
+ * - Node: the error between the place it was thrown, alone on its line, and the frames or the files that required it; a module it did not find by its file's name,
  *   as Node gives the whole path of one imported by a relative one.
  */
 function faultOf(text: string): string | null {
   const said = (fault: string, source: string | undefined): string => (/^[\w.$]+$/.test(fault) && source !== undefined ? `${fault}: ${source.trim()}` : fault);
   const at = text.lastIndexOf(TRACEBACK);
   if (at >= 0) {
-    const grouped = /^ *(?:\| |\+ Exception Group )$/.test(text.slice(text.lastIndexOf('\n', at) + 1, at));
+    const grouped = /^ *[|+] (?:Exception Group )?$/.test(text.slice(text.lastIndexOf('\n', at) + 1, at));
     const lines = text.slice(at + TRACEBACK.length).split('\n').slice(1).map((l) => (grouped ? l.replace(/^ +\| /, '') : l));
     const end = lines.findIndex((l) => /^\S/.test(l));
     if (end >= 0) return said(lines[end]!.trim(), lines.slice(0, end).reverse().find((l) => /[^\s^~]/.test(l)));
   }
-  const summary = /^(FAILED|ERROR) ([^\s:]+\.py)\b(.*)$/m.exec(text);
-  if (summary) return (summary[3] === '' && /^E {3}(\S.*)$/m.exec(text)?.[1]) || `${summary[1]!} ${summary[2]!.replaceAll('/', '.')}${summary[3]!}`;
+  const summary = /^(FAILED|ERROR) ([^\s:]+\.py)(::.*| - .*|)$/m.exec(text);
+  if (summary) return (summary[3] === '' && /^E {3}(\S.*)$/m.exec(text)?.[1]) || `${summary[1]!} ${summary[2]!.replace(/^(?:\.\.)?\/.*\//, '').replaceAll('/', '.')}${summary[3]!}`;
   const thrown = text.search(/^(?:node:|file:\/\/|\/|[A-Za-z]:\\)\S*:\d+$/m);
   if (thrown < 0) return null;
   const lines = text.slice(thrown).split('\n');
   const from = lines.findIndex((l) => /^(?:Uncaught )?[\w.$]*(?:Error|Exception)\b/.test(l));
   if (from < 0) return null;
-  const frames = lines.findIndex((l, n) => n > from && /^\s+at /.test(l));
+  const frames = lines.findIndex((l, n) => n > from && /^(?:\s+at |Require stack:)/.test(l));
   return said(lines.slice(from, frames < 0 ? undefined : frames).join('\n').trim(), lines[1]).replace(/(Cannot find module ')\/[^'\n]*\//, '$1');
 }
 
@@ -742,7 +742,8 @@ export const exitPassed = (exit: number | null): boolean | null => (exit === nul
 /** Whether what comes before a line's last command only sets the shell up and cannot have ended it: no `cd` or `source` joined by `&&`, or under a `set` (`-e`). */
 function harmless(before: readonly { words: string[]; next: string }[]): boolean {
   const programs = before.map(({ words }) => words.find((w) => !ASSIGNMENT.test(w)) ?? 'export');
-  return programs.every((p, i) => p === 'export' || p === 'set' || (['cd', 'source', '.'].includes(p) && before[i]!.next !== '&&' && !programs.includes('set')));
+  const strict = programs.includes('set');
+  return programs.every((p, i) => p === 'export' || p === 'set' || (['cd', 'source', '.'].includes(p) && before[i]!.next !== '&&' && !strict));
 }
 
 /**
