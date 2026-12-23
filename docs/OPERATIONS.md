@@ -802,8 +802,9 @@ Ways to narrow it, from least to most work:
 - Listen on the LAN address and allow port 7487 only from the LAN (see [Deploy](#deploy-the-server)).
 - Close reading: Settings → Server → Require sign-in to view, or `SITREP_REQUIRE_SIGN_IN_TO_VIEW=on` as the default.
   The dashboard then shows nothing before the sign-in.
-- Turn answering off: Settings → Server → Answering, or `SITREP_RESPOND=off` as the default. The secret then
-  only lets a machine report.
+- Turn answering off: Settings → Server → Answering, or `SITREP_RESPOND=off` as the default. The secret still
+  signs in, and a sign-in can turn answering back on. To keep a machine from taking answers whatever the server says,
+  set its Claude plugin's `respond` option and its `CODEX_REPORTER_RESPOND` to `off`.
 - Use an SSH tunnel from the laptop ([Off the LAN](#off-the-lan)): it encrypts the secret and your sign-in, and the
   dashboard at `localhost` is a secure context, so browser notifications work.
 - Put a TLS-terminating proxy in front of the server and list its host name in `SITREP_ALLOWED_HOSTS`. The server has
