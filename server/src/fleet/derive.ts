@@ -133,14 +133,30 @@ export const nameOf = (row: Pick<SessionRow, 'name' | 'display_name'>): string =
  * an empty list costs $0. Unknown (null) with no usage at all, or when no model that used tokens has a price; `partial` when some
  * have none, whose tokens the figure leaves out.
  */
-export function costParts(pricing: Pricing | undefined, row: Pick<SessionRow, 'usage_json'>): { usd: number | null; partial: boolean } {
-  const usage = fromJson<ModelUsage[]>(row.usage_json);
+export const costParts = (pricing: Pricing | undefined, row: Pick<SessionRow, 'usage_json'>): { usd: number | null; partial: boolean } => usageCost(pricing, fromJson<ModelUsage[]>(row.usage_json));
+
+/** costParts of usage already read. */
+export function usageCost(pricing: Pricing | undefined, usage: ModelUsage[] | null): { usd: number | null; partial: boolean } {
   const usd = pricing && usage ? pricing.costOf(usage) : null;
   return { usd, partial: usd !== null && pricing!.hasUnpriced(usage!) };
 }
 
+/** `usage` less what `parts` of it used, each model and tier apart, never below 0: a session's less its agents' is its main loop's. */
+export function usageLess(usage: readonly ModelUsage[], parts: readonly ModelUsage[]): ModelUsage[] {
+  const keyOf = (u: ModelUsage): string => `${u.model}\u0000${u.tier}\u0000${u.serviceTier ?? ''}`;
+  const left = new Map(usage.map((u) => [keyOf(u), { ...u, tokens: { ...u.tokens } }]));
+  for (const part of parts) {
+    const tokens = left.get(keyOf(part))?.tokens;
+    if (tokens) for (const kind of ['input', 'output', 'cacheRead', 'cacheWrite', 'cacheWrite1h'] as const) tokens[kind] = Math.max(0, tokens[kind] - part.tokens[kind]);
+  }
+  return [...left.values()];
+}
+
+/** What each model a row's usage names cost, by its id: null for one with no price, and 0 for one that used no tokens. */
+export const costByModel = (pricing: Pricing | undefined, row: Pick<SessionRow, 'usage_json'>): Map<string, number | null> => figureByModel(row.usage_json, (rows) => usageCost(pricing, rows).usd);
+
 /** The models a usage column's rows name, each with one figure for its rows, a model's tiers together. */
-function figureByModel(usageJson: string | null, figure: (rows: ModelUsage[]) => number): Map<string, number> {
+function figureByModel<T>(usageJson: string | null, figure: (rows: ModelUsage[]) => T): Map<string, T> {
   const rows = new Map<string, ModelUsage[]>();
   for (const u of fromJson<ModelUsage[]>(usageJson) ?? []) rows.set(u.model, [...(rows.get(u.model) ?? []), u]);
   return new Map([...rows].map(([model, ofModel]) => [model, figure(ofModel)]));

@@ -317,6 +317,9 @@ export interface AgentRow {
   answer_chars?: number | null;
 }
 
+/** What `agentUsage` reads of an agent; all but its session and usage are null for one no report listed. */
+export type AgentUsageRow = Pick<AgentRow, 'session_id' | 'usage_json'> & { [K in 'kind' | 'type' | 'started_at' | 'ended_at' | 'tool_calls']: AgentRow[K] | null };
+
 /** An `events` row: the event's id, session and loop, then its time, kind, text and data. */
 export interface EventRow {
   id: string;
@@ -685,6 +688,24 @@ export class FleetDb {
        FROM agents a LEFT JOIN agent_texts x ON x.session_id = a.session_id AND x.agent_id = a.id
        WHERE a.session_id = ? ORDER BY a.started_at, a.id`,
       sessionId,
+    );
+  }
+
+  /**
+   * Every agent of these sessions with its own usage as stored, in one read; then, with no `type`, each agent Claude Code's
+   * requests name that no report listed, its usage summed from them.
+   */
+  agentUsage(sessionIds: readonly string[]): AgentUsageRow[] {
+    const ids = JSON.stringify(sessionIds);
+    const tokens = "json_object('input', input, 'output', output, 'cacheRead', cache_read, 'cacheWrite', cache_write, 'cacheWrite1h', cache_write_1h)";
+    return this.all(
+      `SELECT session_id, kind, type, started_at, ended_at, tool_calls, usage_json FROM agents WHERE session_id ${IN_SESSIONS}
+       UNION ALL
+       SELECT session_id, NULL, NULL, NULL, NULL, NULL, json_group_array(json_object('model', model, 'tier', tier, 'tokens', ${tokens})) FROM api_usage u
+       WHERE session_id ${IN_SESSIONS} AND agent_id <> '' AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.session_id = u.session_id AND a.id = u.agent_id)
+       GROUP BY session_id, agent_id`,
+      ids,
+      ids,
     );
   }
 
