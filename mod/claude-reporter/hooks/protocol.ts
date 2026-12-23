@@ -573,13 +573,13 @@ const ERROR_NORM: readonly (readonly [RegExp, string])[] = [
   [/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '<uuid>'],
   [/(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.]\d)/g, '<ip>'],
   [/\b[A-Za-z]:\\(?:[^\s\\'"`<>|:]+\\)*[^\s\\'"`<>|:]+(?::\d+(?::\d+)?)?/g, '<path>'],
-  [/(?<![\w.@:/])(?:(?:file:\/\/)?\/[\w.@+-]+|~)(?:\/[\w.@+-]+)+(?::\d+(?::\d+)?)?/g, '<path>'],
+  [/(?<![\w.@:/~])(?:(?:file:\/\/)?\/[\w.@+-]+|(?<!['"`])~)(?:\/[\w.@+-]+)+(?::\d+(?::\d+)?)?/g, '<path>'],
   [/(?<![\w.:/'"`])\.\.?(?:\/[\w.@+-]+)+(?::\d+(?::\d+)?)?/g, '<path>'],
   [/(?<![\w.@:/'"`-])[\w.@-]+(?:\/[\w.@-]+)+\.[A-Za-z][A-Za-z0-9]{0,7}(?::\d+(?::\d+)?)?(?![\w+])/g, '<path>'],
   [/\bline\s+\d+(?:,\s*col(?:umn)?\s+\d+)?\b/gi, 'line <n>'],
   [/\(\d+,\s?\d+\)/g, '(<n>,<n>)'],
   [/:\d+:\d+\b/g, ':<n>:<n>'],
-  [/(?<=\(eval\)|\.(?:py|[cm]?[jt]sx?|go|rs|rb|java|kt|cc?|cpp|h|sh|php|swift)):\d+(?=:)/g, ':<n>'],
+  [/(?<=\(eval\)|\bzsh|\.(?:py|[cm]?[jt]sx?|go|rs|rb|java|kt|cc?|cpp|h|sh|php|swift)):\d+(?=:)/g, ':<n>'],
   [/(?<=^|\s)\d+:\d+(?=\s)/g, '<n>:<n>'],
   [/:(?:3[2-9]|[4-6]\d)\d{3}\b/g, ':<port>'],
   [/\bpid[:=\s]+\d+\b/gi, 'pid <n>'],
@@ -592,42 +592,48 @@ const ERROR_NORM: readonly (readonly [RegExp, string])[] = [
 const TRACEBACK = 'Traceback (most recent call last):';
 
 /**
- * The line that names the fault where a failed command's output states it below other text, else the output itself. These begin
- * alike whatever went wrong:
- * - a Python traceback: its exception, the first line back at the margin after the last traceback's frames (in an exception group
- *   the margin is `|`); one with no message has the source line that raised it added.
- * - pytest: its first `FAILED` or `ERROR` summary line, from the test's file on; one that names a file alone says why in an `E` line.
- * - Node: the error under the place it was thrown, which Node prints first, alone on its line.
+ * What a failed command's output says of its fault, where it says it below text that begins alike whatever went wrong; null for any
+ * other output. One with no message has the source line that raised it added.
+ * - Python: the exception of its last traceback, the first line back at the margin after the frames (in an exception group, whose
+ *   lines begin with `|`, after that).
+ * - pytest: its first `FAILED` or `ERROR` summary line, the file's path in dots, which keeps it from being masked; for a file that did
+ *   not load, which that line only names, the error (`E`) above it.
+ * - Node: the error between the place it was thrown, alone on its line, and the frames; a module it did not find by its file's name,
+ *   as Node gives the whole path of one imported by a relative one.
  */
-function faultOf(text: string): string {
+function faultOf(text: string): string | null {
+  const said = (fault: string, source: string | undefined): string => (/^[\w.$]+$/.test(fault) && source !== undefined ? `${fault}: ${source.trim()}` : fault);
   const at = text.lastIndexOf(TRACEBACK);
   if (at >= 0) {
-    const lines = text.slice(at + TRACEBACK.length).split('\n').slice(1).map((l) => l.replace(/^ +\| /, ''));
+    const grouped = /^ *(?:\| |\+ Exception Group )$/.test(text.slice(text.lastIndexOf('\n', at) + 1, at));
+    const lines = text.slice(at + TRACEBACK.length).split('\n').slice(1).map((l) => (grouped ? l.replace(/^ +\| /, '') : l));
     const end = lines.findIndex((l) => /^\S/.test(l));
-    if (end >= 0) {
-      const raised = lines[end]!.trim();
-      const source = /^[\w.]+$/.test(raised) ? lines.slice(0, end).reverse().find((l) => /[^\s^~]/.test(l)) : undefined;
-      return source === undefined ? raised : `${raised}: ${source.trim()}`;
-    }
+    if (end >= 0) return said(lines[end]!.trim(), lines.slice(0, end).reverse().find((l) => /[^\s^~]/.test(l)));
   }
-  const summary = /^(FAILED|ERROR) (?:[^\s:]*\/)?([^\s/:]+\.py\b.*)$/m.exec(text);
-  if (summary) return (/\.py$/.test(summary[2]!) && /^E {2,}(\S.*)$/m.exec(text)?.[1]) || `${summary[1]!} ${summary[2]!}`;
+  const summary = /^(FAILED|ERROR) ([^\s:]+\.py)\b(.*)$/m.exec(text);
+  if (summary) return (summary[3] === '' && /^E {3}(\S.*)$/m.exec(text)?.[1]) || `${summary[1]!} ${summary[2]!.replaceAll('/', '.')}${summary[3]!}`;
   const thrown = text.search(/^(?:node:|file:\/\/|\/|[A-Za-z]:\\)\S*:\d+$/m);
-  return (thrown >= 0 && /^(?:Uncaught )?[\w.$]*(?:Error|Exception)\b.*$/m.exec(text.slice(thrown))?.[0]) || text;
+  if (thrown < 0) return null;
+  const lines = text.slice(thrown).split('\n');
+  const from = lines.findIndex((l) => /^(?:Uncaught )?[\w.$]*(?:Error|Exception)\b/.test(l));
+  if (from < 0) return null;
+  const frames = lines.findIndex((l, n) => n > from && /^\s+at /.test(l));
+  return said(lines.slice(from, frames < 0 ? undefined : frames).join('\n').trim(), lines[1]).replace(/(Cannot find module ')\/[^'\n]*\//, '$1');
 }
 
 /**
- * What a failed call's issue is keyed by: its tool and the first 80 characters of the line that names its fault (faultOf), with
- * its volatile tokens (ERROR_NORM) collapsed so recurring failures group together. Null when the error is blank, or a shell's is
+ * What a failed call's issue is keyed by: its tool and what its error says of the fault (faultOf), to 160 characters, else its first
+ * 80, with its volatile tokens (ERROR_NORM) collapsed so recurring failures group together. Null when the error is blank, or a shell's is
  * only the timeout sentence: such a call joins no issue. The reporter sends this key's SHA-256 as the row's `errorHash`, never
  * the key.
  */
 export function errorKey(tool: string, error: string, shell: boolean): string | null {
   const text = error.trim();
   if (text === '' || (shell && BARE_TIMEOUT.test(text))) return null;
-  let norm = Array.from(faultOf(text).slice(0, 2 * ERROR_NORM_RAW)).slice(0, ERROR_NORM_RAW).join('').replace(/\s+/g, ' ');
+  const fault = faultOf(text);
+  let norm = Array.from((fault ?? text).slice(0, 2 * ERROR_NORM_RAW)).slice(0, ERROR_NORM_RAW).join('').replace(/\s+/g, ' ');
   for (const [re, replacement] of ERROR_NORM) norm = norm.replace(re, replacement);
-  return `${tool}: ${Array.from(norm).slice(0, 80).join('')}`;
+  return `${tool}: ${Array.from(norm).slice(0, fault === null ? 80 : 160).join('')}`;
 }
 
 // ---- checks: the known test and check commands a shell call ran --------------------------------
@@ -660,7 +666,7 @@ const WRAPPERS = ['env', 'time', 'nice', 'timeout', 'npx', 'bunx', 'uvx', 'uv ru
 const VALUED = new Set('-C --dir --cwd --prefix --project --directory -w --workspace -F --filter -p --package --with --extra --group --python --manifest-path -f --file'.split(' '));
 /** Arguments with which a check only says what it is or would do, or sets itself up, so none ran. */
 const IDLE =
-  /(^| )(-h|-V|--(help|version|co|collect-only|list[-\w]*|show-?(config|files|settings)|print-config|init|clean|clear-?[cC]ache|no-run|dry(-run)?|just-print|recon|question|touch|fixtures|markers|setup-(only|plan)|no-?test|install-only))(=| |$)|^(tsc|eslint|jest|vitest) -v( |$)|^(tox|nox) (-l|-n( |$)|l( |$)|list|c( |$)|config)|^vitest (list|bench)|^go \w+( .*)? -(c|n|list)(=| |$)|^gradlew?( .*)? -m( |$)|^make\b.* -\w*[niqt]( |$)/;
+  /(^| )(-h|-V|--(help|version|co|collect-only|list(Tests|FilesOnly|-(?!different)[-\w]+)?|show-?([cC]onfig|files|settings)|print-config|init|clean|clear-?[cC]ache|no-run|dry(-run)?|just-print|recon|question|touch|fixtures|markers|setup-(only|plan)|no-?test|install-only))(=| |$)|^(tsc|eslint|jest|vitest) -v( |$)|^(tox|nox) (-l|-n( |$)|l( |$)|list|c( |$)|config)|^vitest (list|bench)|^go \w+( .*)? -(c|n|list)(=| |$)|^gradlew?( .*)? -m( |$)|^make\b.* -\w*[niqt]( |$)/;
 /** Arguments with which a check can end with 0 though it failed or ran nothing. */
 const LENIENT = / (--(passWithNoTests|pass-with-no-tests|exit-zero|if-present|ignore-errors|issues-exit-code|fail-never)|-fn|-D(skipTests|maven\.test\.\S+))(=| |$)/;
 /** What a command starts with that this reader does not follow. */
@@ -733,10 +739,10 @@ export const mergeChecks = (checks: readonly RowCheck[]): RowCheck[] =>
  */
 export const exitPassed = (exit: number | null): boolean | null => (exit === null || exit < 0 || exit >= 124 ? null : exit === 0);
 
-/** Whether a command before a check cannot have ended the line in its place: a variable set, or a `cd` or `source` the line goes on after. */
-function harmless({ words, next }: { words: readonly string[]; next: string }): boolean {
-  const program = words.find((w) => !ASSIGNMENT.test(w)) ?? 'export';
-  return program === 'export' || (next !== '&&' && ['cd', 'source', '.'].includes(program));
+/** Whether what comes before a line's last command only sets the shell up and cannot have ended it: no `cd` or `source` joined by `&&`, or under a `set` (`-e`). */
+function harmless(before: readonly { words: string[]; next: string }[]): boolean {
+  const programs = before.map(({ words }) => words.find((w) => !ASSIGNMENT.test(w)) ?? 'export');
+  return programs.every((p, i) => p === 'export' || p === 'set' || (['cd', 'source', '.'].includes(p) && before[i]!.next !== '&&' && !programs.includes('set')));
 }
 
 /**
@@ -749,7 +755,7 @@ export function checksOf(command: string, passed: boolean | null): RowCheck[] {
   let chain = commands.length - 1;
   while (chain > 0 && ['&&', '||', '|'].includes(commands[chain - 1]!.next)) chain--;
   const certain = sure && passed !== null && !['&', '&&'].includes(commands[commands.length - 1]?.next ?? '') && !commands.slice(Math.max(0, chain)).some((c) => c.next === '||');
-  const alone = commands.slice(0, -1).every(harmless);
+  const alone = harmless(commands.slice(0, -1));
   return mergeChecks(
     commands.flatMap(({ words, next }, i) => {
       const label = checkIn(words);
