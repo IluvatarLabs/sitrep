@@ -4,7 +4,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { BlowBadge } from "../../components/Chips";
 import { fmtClock, fmtPct, fmtUsd } from "../../format";
-import type { ModelFamily } from "../../types";
+import type { ModelFamily, RowCheck } from "../../types";
 import { Unknown } from "../../ui/Unknown";
 import "./session.css";
 
@@ -26,6 +26,10 @@ export function Usd({ usd, family, why }: { usd: number | null; family?: ModelFa
   if (usd !== null && Number.isFinite(usd)) return <>{fmtUsd(usd)}</>;
   return <Unknown reason={why ?? (family === "openai" || family === "gemini" || family === "other" ? NO_PRICE : "No estimate")} />;
 }
+
+/** What a known test or check command's exit code said: "npm test passed", "tsc failed" (in the failure colour), "pytest ran, result unknown". */
+export const checkText = (c: RowCheck): string => (c.result === "unknown" ? `${c.label} ran, result unknown` : `${c.label} ${c.result}`);
+export const Check = ({ c }: { c: RowCheck }) => <span className={c.result === "failed" ? "fb-bad" : undefined}>{checkText(c)}</span>;
 
 /** One part of a line built once: the words it says (a title or a screen reader reads them) and, when it is drawn differently, how. */
 export interface Part {

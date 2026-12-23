@@ -12,6 +12,7 @@ import os from 'node:os';
 import { parseArgs } from 'node:util';
 import {
   callHash,
+  checksOf,
   errorKey,
   MACHINE_HEADER,
   MAIN_LOOP,
@@ -354,7 +355,7 @@ const ROW_QUEUE = 2000;
 const PROMPTS = ['Finish the current step and add a test for it', "This is broken again, why won't the build pass", 'Rebase on main and rerun the suite'];
 /** A later turn may correct the one before; a session never opens with it. */
 const CORRECTION = 'no, that is not what I asked for, keep the old endpoint';
-const COMMANDS = ['npm test', 'git status', 'npm run build'];
+const COMMANDS = ['npm test', 'git status', 'npm run build', 'npx tsc --noEmit', 'pytest -q | tail -5'];
 const ERRORS = ['Error: ENOENT: no such file or directory, open config.yaml', 'npm ERR! Test failed. See above for more details.', 'fatal: not a git repository'];
 const FILES = ['src/config.ts', 'src/settlement/retry.ts', 'README.md'];
 const PATTERNS = ['retry', 'lastActivityAt', '*.test.ts'];
@@ -1090,12 +1091,14 @@ class Simulator {
     const args = input ?? callInput(tool, this.rng);
     const error = this.rng.pick(ERRORS);
     const key = failed && known ? errorKey(tool, error, shell) : null;
+    const checks = shell ? checksOf(Object.values(JSON.parse(args) as Record<string, string>)[0] ?? '', known ? !failed : null) : [];
     this.row(
       s,
       {
         id: `tool-${String(++s.rowSeq)}`, kind: 'tool', agentId: a ? a.report.id : null, t0: now - this.rng.int(100, 4000), t1: now, tool,
         outcome: known ? (failed ? 'failed' : 'ok') : null, exit: known && shell ? Number(failed) : null,
         callHash: callHash(tool, args), errorHash: key === null ? null : createHash('sha256').update(key).digest('hex'),
+        ...(checks.length > 0 ? { checks } : {}),
       },
       { input: args, output: failed ? error : 'ok' },
     );

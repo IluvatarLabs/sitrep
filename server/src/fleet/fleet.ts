@@ -679,10 +679,7 @@ export class Fleet {
     const timed = this.db.getSession(id)?.provider !== 'opencode';
     const latest = new Map<string, { row: StoredRow; check: RowCheck }>();
     for (const row of this.db.checkRows(id)) for (const check of JSON.parse(row.checks_json!) as RowCheck[]) latest.set(check.label, { row, check });
-    const checks = [...latest.values()].map(({ row, check }): SessionCheck => {
-      const t = row.t1 ?? row.t0;
-      return { ...check, t, agentId: row.agent_id, rowId: row.id, editsSince: timed ? this.db.editsAfter(id, row, t) : null };
-    });
+    const checks = [...latest.values()].map(({ row, check }): SessionCheck => ({ ...check, t: row.t1 ?? row.t0, agentId: row.agent_id, rowId: row.id, editsSince: timed ? this.db.editsAfter(row) : null }));
     return { checks: checks.sort((a, b) => b.t - a.t) };
   }
 

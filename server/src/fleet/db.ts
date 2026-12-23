@@ -964,14 +964,15 @@ export class FleetDb {
   }
 
   /**
-   * How many of a session's `edit` events started after `end`. Null when that is not known: an event as old is no longer kept, so later
-   * ones may be gone too (retain deletes by time alone); or the call's own loop edited during it (a Codex script), before or after the check.
+   * How many of a session's `edit` events came after a call started: a check that still ran may not have seen them. Null when that is
+   * not known: no event as old is kept, so later ones may be gone too (retain deletes by time alone); or the call's own loop edited
+   * during it (a Codex script), before its check or after.
    */
-  editsAfter(sessionId: string, call: { agent_id: string | null; t0: number }, end: number): number | null {
-    const sql = `SELECT COUNT(*) FILTER (WHERE t > :end) AS after, COUNT(*) FILTER (WHERE t <= :end AND agent_id IS :agent) AS during, (SELECT MIN(t) FROM events) AS oldest
+  editsAfter(call: StoredRow): number | null {
+    const sql = `SELECT COUNT(*) AS since, COUNT(*) FILTER (WHERE t <= :end AND agent_id IS :agent) AS own, (SELECT MIN(t) FROM events) AS oldest
        FROM events WHERE session_id = :id AND kind = 'edit' AND t > :start`;
-    const n = this.one<{ after: number; during: number; oldest: number | null }>(sql, { id: sessionId, agent: call.agent_id, start: call.t0, end })!;
-    return n.during > 0 || n.oldest === null || n.oldest > end ? null : n.after;
+    const n = this.one<{ since: number; own: number; oldest: number | null }>(sql, { id: call.session_id, agent: call.agent_id, start: call.t0, end: call.t1 ?? call.t0 })!;
+    return n.own > 0 || n.oldest === null || n.oldest > call.t0 ? null : n.since;
   }
 
   /** A row's kept texts, whole. */

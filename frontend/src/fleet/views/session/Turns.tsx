@@ -20,7 +20,7 @@ import { Unknown } from "../../ui/Unknown";
 import { useReadsKept, useRespond } from "../../useRespond";
 import { issueHash } from "../history/useHistory";
 import { failure, getJson, needsSignIn, type Load } from "../settings/api";
-import { clock, FLASH_MS } from "./bits";
+import { Check, clock, FLASH_MS } from "./bits";
 import { agentKindText, agentName } from "./trace";
 
 const enc = encodeURIComponent;
@@ -424,6 +424,7 @@ function RowDetail({ row, ctx, running }: { row: RowView; ctx: Ctx; running: boo
   }
   if (row.kind === "tool") {
     facts.push(["Tool", row.tool ?? <Unknown reason="Tool not reported" />], ["Outcome", outcomeNode(row.outcome)], ["Exit code", row.exit ?? <Unknown reason="No exit code from the harness" />]);
+    if (row.checks) facts.push(["Checks", <Dots items={row.checks.map((c) => <Check c={c} />)} />]);
   }
   let text: ReactNode = null;
   if (row.kept) {
@@ -474,7 +475,11 @@ function RowLine({ row, ctx, firstTurn, running = false }: { row: RowView; ctx: 
   else if (row.kind === "request") {
     name = row.model ? <span title={row.model}>{dotsText([modelIdName(row.model), row.effort])}</span> : <Unknown reason="Model not reported" />;
     facts = dotsText([row.tokens ? `${fmtTok(tokensIn(row.tokens))} in · ${fmtTok(row.tokens.output)} out` : null, row.stop]);
-  } else facts = <Dots items={[outcomeNode(row.outcome), row.exit === null || row.exit === undefined ? null : `exit ${row.exit}`]} />;
+  } else {
+    // A check that ended as its call did says the outcome itself: "npm test passed", not "ok · npm test passed".
+    const said = row.checks?.some((c) => c.result === (row.outcome === "ok" ? "passed" : row.outcome));
+    facts = <Dots items={[said ? null : outcomeNode(row.outcome), ...(row.checks ?? []).map((c) => <Check c={c} />), row.exit === null || row.exit === undefined ? null : `exit ${row.exit}`]} />;
+  }
   const marked = ctx.marked === row.id;
   return (
     <li>

@@ -1617,7 +1617,7 @@ export interface SessionCheck extends RowCheck {
   t: number;
   agentId: string | null;
   rowId: string;
-  /** The session's `edit` events, any loop's, that started after `t`; null where they cannot be told apart from those before it (Fleet.checks). */
+  /** The session's `edit` events, any loop's, after its call started; null where they cannot be told from those before (Fleet.checks, FleetDb.editsAfter). */
   editsSince: number | null;
 }
 
