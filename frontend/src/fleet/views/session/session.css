@@ -212,10 +212,10 @@ td.sv-n { font-variant-numeric: tabular-nums; }
 .sv-fbadge:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .sv-fv > .sv-fcompacts { display: inline-flex; flex: none; align-items: center; gap: 2px; overflow: visible; font-size: var(--t-xs); }
 .sv-fcompacts svg.i { width: 11px; height: 11px; }
-/* Limits: each window's share, then its reset in the soft tone. */
+/* Limits: each window's share, then when it runs out at its pace so far, then its reset in the soft tone; wrapping, never cut. */
 .sv-flimits { grid-column: span 2; }
 .sv-flims { display: flex; flex-wrap: wrap; gap: 0 var(--s3); min-width: 0; }
-.sv-limw { display: inline-flex; gap: var(--s1); min-width: 0; max-width: 100%; white-space: nowrap; }
+.sv-limw { display: inline-flex; flex-wrap: wrap; gap: 0 var(--s1); min-width: 0; max-width: 100%; white-space: nowrap; }
 .sv-lim { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sv-lim.hot { color: var(--warn-text); font-weight: 600; }
 .sv-lim.crit { color: var(--fail); font-weight: 600; }

@@ -211,8 +211,8 @@ On a desktop the page works too, and its switch turns these notices on for that 
   limit. Press them for the usage panel: spend by model for today, the last 7 days or all time (ended sessions
   included), cost per minute and output tokens per second. It stays open or closed as you leave it.
 - **Each machine** heads its sessions in the Fleet with its spend today, its share of the day's spend, and its plan
-  windows with their resets. A window that would run out before its reset at its average pace so far says when ("runs out
-  ~14:30"): a rough time, and a burst of work gets there sooner.
+  windows with their resets. A window that would run out before its reset, at its average pace so far, says when instead
+  ("runs out ~14:30"): a rough time, which a burst of work brings nearer.
 - **Each session** shows its cost on its card or row and in its facts. **Sort** by Spend to compare them.
 - **Prices**, in Settings, shows what each model costs, long-context and fast-mode lines included.
 
