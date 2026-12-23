@@ -200,7 +200,7 @@ td.sv-n { font-variant-numeric: tabular-nums; }
 .sv-fk { min-width: 0; overflow: hidden; color: var(--muted); font-size: var(--t-xs); line-height: var(--lh-xs); text-overflow: ellipsis; white-space: nowrap; }
 .sv-fv { display: flex; align-items: center; gap: var(--s2); min-width: 0; overflow: hidden; font-size: var(--t-sm); font-weight: 600; line-height: var(--lh-sm); white-space: nowrap; }
 .sv-fv > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.sv-fv > :is(svg, .blow, button) { flex: none; }
+.sv-fv > :is(svg, .blow, button, .sv-mono:first-child) { flex: none; }
 .sv-fnum .sv-fv { font-family: var(--font-mono); font-size: var(--t-xs); }
 .sv-fsoft { color: var(--muted); font-weight: 400; }
 .sv-fwrap .sv-fv { flex-wrap: wrap; gap: 0 var(--s3); overflow: visible; }
