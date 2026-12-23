@@ -414,7 +414,7 @@ function Groups({ by, rows }: { by: GroupKey; rows: HistoryGroup[] }) {
                 {by === "agent" ? <td className="sv-n">{g.agents || null}</td> : null}
                 <td className="sv-n">{g.totalUsd === null ? <Unknown reason={NO_TOTAL} /> : <Cost s={{ costUsd: g.totalUsd, costPartial: g.totalPartial, costReason: null, model: null }} why={LEFT_OUT} />}</td>
                 <td className="sv-n" title={g.share === null ? undefined : shareWhy}>
-                  {g.share === null ? <Unknown reason={g.totalUsd === null ? NO_TOTAL : "The sessions cost nothing"} /> : fmtPct(g.share * 100)}
+                  {g.share === null ? <Unknown reason={g.totalUsd === null ? NO_TOTAL : "The sessions cost nothing"} /> : g.share > 0 && g.share < 0.005 ? "<1%" : fmtPct(g.share * 100)}
                 </td>
                 <td className="sv-n">{g.durationSec === null ? none(g, "Not reported") : fmtSpan(g.durationSec)}</td>
                 {/* As a session's cost reads (Chips Cost): "$817+" where a cost it was taken from leaves out unpriced usage. */}
